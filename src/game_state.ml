@@ -59,6 +59,12 @@ type resources =
 
 let empty_resources () = { metal = 0; fuel = 0; research = 0; crystals = 0 }
 
+(* Heading (in screen radians) of the unrotated 3/4 isometric ship sprites *)
+let ship_nose_angle = 0.52
+let default_ship_heading facing_left =
+  if facing_left then pi -. ship_nose_angle else ship_nose_angle
+let max_facing_bank = 0.70
+
 let copy_resources source =
   { metal = source.metal
   ; fuel = source.fuel
@@ -90,6 +96,8 @@ type flagship =
   ; mutable warp_surge_active : bool
   ; mutable nova_salvo_active : bool
   ; mutable facing_left : bool
+  ; mutable facing_angle : float
+  ; mutable facing_heading : float
   }
 
 type sector =
@@ -445,6 +453,8 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; warp_surge_active = false
     ; nova_salvo_active = false
     ; facing_left = false
+    ; facing_angle = 0.0
+    ; facing_heading = default_ship_heading false
     }
   in
   let make_rival id name color_hex color_rgb coord =
@@ -469,6 +479,8 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; warp_surge_active = false
     ; nova_salvo_active = false
     ; facing_left = wx > 0.0
+    ; facing_angle = 0.0
+    ; facing_heading = default_ship_heading (wx > 0.0)
     }
   in
   let throne_guardian =
@@ -492,6 +504,8 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; warp_surge_active = false
     ; nova_salvo_active = false
     ; facing_left = false
+    ; facing_angle = 0.0
+    ; facing_heading = default_ship_heading false
     }
   in
   let ships =
@@ -567,6 +581,9 @@ let create ?(radius = 6) ?(seed = 0) () =
             ; warp_surge_active = false
             ; nova_salvo_active = false
             ; facing_left = (let wx, _ = hex_to_world coord 1.0 in wx < 0.0)
+            ; facing_angle = 0.0
+            ; facing_heading =
+                default_ship_heading (let wx, _ = hex_to_world coord 1.0 in wx < 0.0)
             }
           in
           game_state.ships <- game_state.ships @ [ picket ]
@@ -829,9 +846,25 @@ let move_or_attack_ship game_state (ship : flagship) destination_coord =
     match get_sector game_state destination_coord with
     | None -> false
     | Some destination_sector ->
-      let ox, _ = hex_to_world ship.coord 1.0 in
-      let dx, _ = hex_to_world destination_coord 1.0 in
-      if abs_float (dx -. ox) > 0.05 then ship.facing_left <- dx < ox;
+      let ox, oy = hex_to_world ship.coord 1.0 in
+      let dx, dy = hex_to_world destination_coord 1.0 in
+      let vx = dx -. ox in
+      let vy = dy -. oy in
+      if abs_float vx > 0.05 || abs_float vy > 0.05 then begin
+        (* Keep the hull mostly upright: bank only part-way toward the heading.
+           The ground-plane ring pointer carries the exact destination heading. *)
+        let heading = atan2 vy vx in
+        let facing_left = vx < 0.0 in
+        let base_angle =
+          if facing_left then pi -. ship_nose_angle else ship_nose_angle
+        in
+        let raw_delta = heading -. base_angle in
+        let delta = atan2 (sin raw_delta) (cos raw_delta) in
+        ship.facing_left <- facing_left;
+        ship.facing_angle <-
+          max (-.max_facing_bank) (min max_facing_bank delta);
+        ship.facing_heading <- heading
+      end;
       (match ship_at_coord game_state destination_coord with
        | Some target_ship when target_ship.id <> ship.id ->
          (* Attack costs 1 Action *)

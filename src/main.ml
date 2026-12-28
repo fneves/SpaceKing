@@ -72,6 +72,7 @@ let svg_check_sm = svg_icon ~small:true {|<polyline points="20 6 9 17 4 12"/>|}
 let svg_reset_sm = svg_icon ~small:true {|<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/>|}
 let svg_home_sm = svg_icon ~small:true {|<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>|}
 let svg_panel_sm = svg_icon ~small:true {|<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="14" y1="4" x2="14" y2="20"/>|}
+let svg_keyboard_sm = svg_icon ~small:true {|<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>|}
 
 let start_application () =
   let canvas =
@@ -90,6 +91,7 @@ let start_application () =
   let show_tactical_log = ref false in
   let show_guide = ref false in
   let show_skills_modal = ref false in
+  let show_hotkeys = ref false in
   let show_options_menu = ref false in
   let active_tree_tab = ref Propulsion in
   let in_start_menu = ref true in
@@ -193,7 +195,7 @@ let start_application () =
   in
 
   let is_any_modal_open () =
-    !show_skills_modal || !show_guide || !show_tactical_log
+    !show_skills_modal || !show_guide || !show_hotkeys || !show_tactical_log
   in
 
   let rec render_hud () =
@@ -273,11 +275,13 @@ let start_application () =
               Printf.sprintf
                 {|<div class="options-pop glass">
                     <button class="menu-row %s" data-action="toggle-fog"><span>Reveal Galaxy (Fog Off)</span><span>%s</span></button>
+                    <button class="menu-row" data-action="toggle-hotkeys"><span>Hotkeys</span><span>%s</span></button>
                     <button class="menu-row" data-action="new-map"><span>New Expedition</span><span>%s</span></button>
                     <button class="menu-row" data-action="open-menu"><span>Main Menu</span><span>%s</span></button>
                   </div>|}
                 (if game_state.reveal_all_fog then "active" else "")
                 (if game_state.reveal_all_fog then "ON" else "OFF")
+                svg_keyboard_sm
                 svg_reset_sm
                 svg_home_sm
             else ""));
@@ -294,7 +298,7 @@ let start_application () =
 
     (* 2b. Full Start Menu or Dramatic Defeat / Victory Debrief Overlay *)
     let overlay_element = require_element "hud-overlay" in
-    if !in_start_menu && not !show_guide then begin
+    if !in_start_menu && (not !show_guide) && (not !show_hotkeys) then begin
       overlay_element##.classList##remove (Js.string "hidden");
       let size_btn rad title subtitle =
         Printf.sprintf
@@ -329,7 +333,10 @@ let start_application () =
                      %s%s%s
                    </div>
                    <button class="cta-primary" data-action="start-game">LAUNCH EXPEDITION</button>
-                   <button class="cta-secondary" data-action="toggle-guide">How to Play</button>
+                   <div class="end-secondary-row">
+                     <button class="cta-secondary" data-action="toggle-guide">How to Play</button>
+                     <button class="cta-secondary" data-action="toggle-hotkeys">Hotkeys</button>
+                   </div>
                  </div>
                </div>|}
              (size_btn 5 "Quick" "91 sectors")
@@ -643,7 +650,7 @@ let start_application () =
           (Printf.sprintf
              {|<div class="log-head"><span>SpaceKing Guide</span><button class="icon-btn" data-action="toggle-guide" aria-label="Close">%s</button></div>
                <div class="guide-body">
-                 <div class="guide-card"><b>Your Flagship</b>You command a single evolving starship with <b>3 Actions (AP)</b> per turn. Every <b>Move</b>, <b>Refuel</b>, <b>Harvest</b>, or <b>Attack</b> costs 1 AP.</div>
+                 <div class="guide-card"><b>Your Flagship</b>You command a single evolving starship with <b>3 Actions (AP)</b> per turn. Every <b>Move</b>, <b>Refuel</b>, <b>Harvest</b>, or <b>Attack</b> costs 1 AP. Press <b>H</b> or open <b>Options → Hotkeys</b> for controls.</div>
                  <div class="guide-card"><b>Fuel &amp; Jumps</b><b>Fuel</b> is spent every time you jump. Stand on a sector with a green <b>Fuel</b> deposit and <b>Refuel</b> (1 AP) before your tank runs dry.</div>
                  <div class="guide-card"><b>Resources &amp; Harvesting</b><b>Metal (M)</b>, <b>Research (R)</b> and rare <b>Core Crystals (C)</b> are spent in the <b>Evolution Tree (⚡)</b> to upgrade your hull and unlock skills. Stand on a resource sector and <b>Harvest</b> (1 AP) to bank them. Deposits are <b>finite and never refill</b> — expand toward the rich Galactic Core!</div>
                  <div class="guide-card"><b>Skills &amp; Evolution (⚡)</b>Spend harvested Metal, Research &amp; Crystals in the Skill Tree to evolve your hull and unlock <b>Active Skills</b> (Warp Surge for 3x exploration, Overclock Beam, Nanite Repair, Nova Salvo) that trigger for 0 AP on a cooldown.</div>
@@ -654,6 +661,36 @@ let start_application () =
     else begin
       guide_element##.classList##add (Js.string "hidden");
       guide_element##.innerHTML := Js.string ""
+    end;
+
+    (* 4b-bis. Hotkeys & Controls Modal *)
+    let hotkeys_element = require_element "hud-hotkeys" in
+    if !show_hotkeys then begin
+      hotkeys_element##.classList##remove (Js.string "hidden");
+      hotkeys_element##.innerHTML :=
+        Js.string
+          (Printf.sprintf
+             {|<div class="log-head"><span>Hotkeys &amp; Controls</span><button class="icon-btn" data-action="toggle-hotkeys" aria-label="Close">%s</button></div>
+               <div class="guide-body hotkey-body">
+                 <div class="section-label">Keyboard</div>
+                 <div class="hotkey-list">
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>Space</kbd><kbd>Enter</kbd></span><span>End turn</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span class="hotkey-or">/</span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Pan map</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>H</kbd></span><span>Show / hide this hotkey menu</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>Esc</kbd></span><span>Close dialogs / hide sector HUD</span></div>
+                 </div>
+                 <div class="section-label">Mouse &amp; Touch</div>
+                 <div class="hotkey-list">
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>Click</kbd><span class="hotkey-or">/</span><kbd>Tap</kbd></span><span>Select sector or move flagship</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>Drag</kbd></span><span>Pan map</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>Wheel</kbd><span class="hotkey-or">/</span><kbd>Pinch</kbd></span><span>Zoom map</span></div>
+                 </div>
+               </div>|}
+             svg_close)
+    end
+    else begin
+      hotkeys_element##.classList##add (Js.string "hidden");
+      hotkeys_element##.innerHTML := Js.string ""
     end;
 
     (* 4c. Visual Branching Flagship Evolution Tree Modal *)
@@ -860,6 +897,7 @@ let start_application () =
     | "close-modals" ->
       show_skills_modal := false;
       show_guide := false;
+      show_hotkeys := false;
       show_tactical_log := false;
       show_options_menu := false;
       refresh_all ()
@@ -881,19 +919,23 @@ let start_application () =
       refresh_all ()
     | "toggle-log" ->
       show_tactical_log := not !show_tactical_log;
-      if !show_tactical_log then (show_guide := false; show_skills_modal := false; show_options_menu := false);
+      if !show_tactical_log then (show_guide := false; show_hotkeys := false; show_skills_modal := false; show_options_menu := false);
       refresh_all ()
     | "toggle-guide" ->
       show_guide := not !show_guide;
-      if !show_guide then (show_tactical_log := false; show_skills_modal := false; show_options_menu := false);
+      if !show_guide then (show_tactical_log := false; show_hotkeys := false; show_skills_modal := false; show_options_menu := false);
+      refresh_all ()
+    | "toggle-hotkeys" ->
+      show_hotkeys := not !show_hotkeys;
+      if !show_hotkeys then (show_tactical_log := false; show_guide := false; show_skills_modal := false; show_options_menu := false);
       refresh_all ()
     | "toggle-skills" ->
       show_skills_modal := not !show_skills_modal;
-      if !show_skills_modal then (show_tactical_log := false; show_guide := false; show_options_menu := false);
+      if !show_skills_modal then (show_tactical_log := false; show_guide := false; show_hotkeys := false; show_options_menu := false);
       refresh_all ()
     | "toggle-options" ->
       show_options_menu := not !show_options_menu;
-      if !show_options_menu then (show_tactical_log := false; show_guide := false; show_skills_modal := false);
+      if !show_options_menu then (show_tactical_log := false; show_guide := false; show_hotkeys := false; show_skills_modal := false);
       refresh_all ()
     | "start-game" ->
       game_state_ref :=
@@ -904,6 +946,7 @@ let start_application () =
       show_options_menu := false;
       show_skills_modal := false;
       show_guide := false;
+      show_hotkeys := false;
       center_camera_on ~instant:true (player_ship !game_state_ref).coord;
       refresh_all ()
     | "set-size-5" ->
@@ -921,6 +964,7 @@ let start_application () =
       show_skills_modal := false;
       show_tactical_log := false;
       show_guide := false;
+      show_hotkeys := false;
       refresh_all ()
     | "dismiss-end" ->
       dismissed_end_overlay := true;
@@ -936,6 +980,7 @@ let start_application () =
       last_selected_coord := None;
       show_options_menu := false;
       show_skills_modal := false;
+      show_hotkeys := false;
       center_camera_on ~instant:true (player_ship !game_state_ref).coord;
       refresh_all ()
     | "close-inspector" ->
@@ -1044,6 +1089,8 @@ let start_application () =
                  ; ship_rgb = player.color_rgb
                  ; unlocked_skills = player.unlocked_skills
                  ; facing_left = player.facing_left
+                 ; facing_angle = player.facing_angle
+                 ; facing_heading = player.facing_heading
                  }
                  :: animations.active_flights
            end
@@ -1276,14 +1323,19 @@ let start_application () =
             in
             (match key_code with
              | "Space" | "Enter" ->
-               Dom.preventDefault event;
-               handle_hud_action "end-turn"
+               if not (is_any_modal_open ()) then begin
+                 Dom.preventDefault event;
+                 handle_hud_action "end-turn"
+               end
              | "Escape" ->
                show_skills_modal := false;
                show_guide := false;
+               show_hotkeys := false;
                show_tactical_log := false;
                show_options_menu := false;
                handle_hud_action "close-inspector"
+             | "KeyH" ->
+               handle_hud_action "toggle-hotkeys"
              | "KeyW" | "ArrowUp" -> camera.target_y <- camera.target_y -. (95.0 /. camera.zoom)
              | "KeyS" | "ArrowDown" -> camera.target_y <- camera.target_y +. (95.0 /. camera.zoom)
              | "KeyA" | "ArrowLeft" -> camera.target_x <- camera.target_x -. (95.0 /. camera.zoom)

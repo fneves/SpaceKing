@@ -91,6 +91,8 @@ type fleet_flight_animation =
   ; ship_rgb : int * int * int
   ; unlocked_skills : skill_id list
   ; facing_left : bool
+  ; facing_angle : float
+  ; facing_heading : float
   }
 
 type battle_animation =
@@ -922,6 +924,8 @@ let draw_flagship_vessel
     ~actions_left
     ~max_actions
     ~facing_left
+    ~facing_angle
+    ~facing_heading
     ~bank_radians
     ~is_player_ship
     ~warp_active
@@ -1067,13 +1071,52 @@ let draw_flagship_vessel
           context##stroke
         end
       done
+    end;
+
+    (* Isometric ground-plane heading pointer on the ring *)
+    if not is_throne_guardian then begin
+      let iso = isometric_y_scale in
+      let hx = cos facing_heading in
+      let hy = sin facing_heading in
+      let gx = hx in
+      let gy = hy /. iso in
+      let glen = max 0.0001 (hypot gx gy) in
+      let anchor_x = center_x +. (ring_r *. gx /. glen) in
+      let anchor_y = center_y +. (ring_r *. gy *. iso /. glen) in
+      let pointer_len = clamp_float (ring_r *. 0.19) 8.0 16.0 in
+      let half_w = pointer_len *. 0.62 in
+      let perp_x = -.hy in
+      let perp_y = hx in
+      let base_shift = pointer_len *. 0.15 in
+      let tip_x = anchor_x +. (hx *. pointer_len) in
+      let tip_y = anchor_y +. (hy *. pointer_len) in
+      let left_x = anchor_x -. (hx *. base_shift) +. (perp_x *. half_w) in
+      let left_y = anchor_y -. (hy *. base_shift) +. (perp_y *. half_w) in
+      let right_x = anchor_x -. (hx *. base_shift) -. (perp_x *. half_w) in
+      let right_y = anchor_y -. (hy *. base_shift) -. (perp_y *. half_w) in
+      context##beginPath;
+      context##moveTo (to_js_number tip_x) (to_js_number tip_y);
+      context##lineTo (to_js_number left_x) (to_js_number left_y);
+      context##lineTo (to_js_number right_x) (to_js_number right_y);
+      context##closePath;
+      context##.fillStyle :=
+        (if is_player_ship then rgba_css 126 234 255 0.96
+         else rgba_css red green blue 0.92);
+      context##fill;
+      context##.strokeStyle :=
+        (if is_player_ship then rgba_css 240 252 255 0.82
+         else rgba_css red green blue 0.95);
+      context##.lineWidth := to_js_number 1.1;
+      context##stroke
     end
   end;
 
   (* 2. 3/4 Isometric Starship Sprite *)
   context##save;
   context##translate (to_js_number center_x) (to_js_number hover_y);
-  if bank_radians <> 0.0 then context##rotate (to_js_number bank_radians);
+  let total_rotation = facing_angle +. bank_radians in
+  if total_rotation <> 0.0 && not is_throne_guardian then
+    context##rotate (to_js_number total_rotation);
   if facing_left && not is_throne_guardian then
     context##scale (to_js_number (-1.0)) (to_js_number 1.0);
 
@@ -1553,6 +1596,8 @@ let render_map
         ~actions_left:ship.actions_left
         ~max_actions:ship.max_actions
         ~facing_left:ship.facing_left
+        ~facing_angle:ship.facing_angle
+        ~facing_heading:ship.facing_heading
         ~bank_radians:0.0
         ~is_player_ship:(ship.id = 0)
         ~warp_active:ship.warp_surge_active
@@ -1693,6 +1738,8 @@ let render_map
         ~hull:100 ~max_hull:100 ~fuel:100 ~max_fuel:100
         ~actions_left:0 ~max_actions:0
         ~facing_left:flight.facing_left
+        ~facing_angle:flight.facing_angle
+        ~facing_heading:flight.facing_heading
         ~bank_radians:bank
         ~is_player_ship:false
         ~warp_active:false ~nova_active:false

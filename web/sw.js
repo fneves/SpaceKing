@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spaceking-ocaml-v12';
+const CACHE_NAME = 'spaceking-ocaml-v13';
 const ASSETS = [
   './',
   './index.html',
