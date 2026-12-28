@@ -140,11 +140,19 @@ type siphon_event =
   ; siphon_rgb : int * int * int
   }
 
+type coronation =
+  { mutable claimant_id : int
+  ; mutable turns_left : int
+  }
+
 type t =
   { mutable map_radius : int
   ; mutable turn : int
   ; mutable winner_id : int (* -1 = ongoing, 0 = player, 1..3 = rival *)
   ; mutable reveal_all_fog : bool
+  ; difficulty : Difficulty.t
+  ; config : Difficulty.config
+  ; mutable coronation : coronation option
   ; mutable ships : flagship list
   ; mutable sectors : sector CoordMap.t
   ; mutable logs : log_entry list
@@ -427,9 +435,10 @@ let select_hex game_state coord_option =
   game_state.selected_hex <- coord_option;
   recompute_reachable game_state
 
-let create ?(radius = 6) ?(seed = 0) () =
+let create ?(radius = 6) ?(seed = 0) ?(difficulty = Difficulty.Captain) () =
   let clamped_radius = max 4 (min 8 radius) in
   let initial_seed = if seed <> 0 then seed land 0x3fffffff else 0x1a2b3c4d in
+  let cfg = Difficulty.config_of difficulty in
   let rim = clamped_radius - 1 in
   let player_start = { q = -rim; r = rim } in
   let player =
@@ -440,14 +449,19 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; color_rgb = (110, 200, 232)
     ; coord = player_start
     ; alive = true
-    ; hull = 100
-    ; max_hull = 100
-    ; fuel = 90
-    ; max_fuel = 100
-    ; actions_left = 3
-    ; max_actions = 3
-    ; base_power = 16.0
-    ; cargo = { metal = 25; fuel = 0; research = 20; crystals = 0 }
+    ; hull = cfg.player_hull
+    ; max_hull = cfg.player_hull
+    ; fuel = cfg.player_fuel
+    ; max_fuel = cfg.player_max_fuel
+    ; actions_left = cfg.player_actions
+    ; max_actions = cfg.player_actions
+    ; base_power = cfg.player_power
+    ; cargo =
+        { metal = cfg.player_metal
+        ; fuel = 0
+        ; research = cfg.player_research
+        ; crystals = cfg.player_crystals
+        }
     ; unlocked_skills = []
     ; cooldowns = []
     ; warp_surge_active = false
@@ -466,14 +480,19 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; color_rgb
     ; coord
     ; alive = true
-    ; hull = 90
-    ; max_hull = 90
-    ; fuel = 90
-    ; max_fuel = 100
-    ; actions_left = 2
-    ; max_actions = 2
-    ; base_power = 13.0
-    ; cargo = { metal = 20; fuel = 0; research = 15; crystals = 0 }
+    ; hull = cfg.rival_hull
+    ; max_hull = cfg.rival_hull
+    ; fuel = cfg.rival_fuel
+    ; max_fuel = cfg.rival_max_fuel
+    ; actions_left = cfg.rival_actions
+    ; max_actions = cfg.rival_actions
+    ; base_power = cfg.rival_power
+    ; cargo =
+        { metal = cfg.rival_metal
+        ; fuel = 0
+        ; research = cfg.rival_research
+        ; crystals = cfg.rival_crystals
+        }
     ; unlocked_skills = []
     ; cooldowns = []
     ; warp_surge_active = false
@@ -491,13 +510,13 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; color_rgb = (217, 181, 102)
     ; coord = { q = 0; r = 0 }
     ; alive = true
-    ; hull = 160
-    ; max_hull = 160
+    ; hull = cfg.guardian_hull
+    ; max_hull = cfg.guardian_hull
     ; fuel = 100
     ; max_fuel = 100
     ; actions_left = 0
     ; max_actions = 0
-    ; base_power = 34.0
+    ; base_power = cfg.guardian_power
     ; cargo = empty_resources ()
     ; unlocked_skills = [ ReinforcedPlating; CoreRailgun ]
     ; cooldowns = []
@@ -508,19 +527,28 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; facing_heading = default_ship_heading false
     }
   in
-  let ships =
-    [ player
-    ; make_rival 1 "Vespera Raider" "#d99b52" (217, 155, 82) { q = rim; r = -rim }
-    ; make_rival 2 "Aether Seeker" "#a878d8" (168, 120, 216) { q = -rim; r = 0 }
-    ; make_rival 3 "Iron Corsair" "#d86b7c" (216, 107, 124) { q = rim; r = 0 }
-    ; throne_guardian
+  let rival_specs =
+    [ (1, "Vespera Raider", "#d99b52", (217, 155, 82), { q = rim; r = -rim })
+    ; (2, "Aether Seeker", "#a878d8", (168, 120, 216), { q = -rim; r = 0 })
+    ; (3, "Iron Corsair", "#d86b7c", (216, 107, 124), { q = rim; r = 0 })
+    ; (4, "Obsidian Tyrant", "#9d7be8", (157, 123, 232), { q = 0; r = rim })
     ]
   in
+  let rivals =
+    rival_specs
+    |> List.filteri (fun idx _ -> idx < cfg.rival_count)
+    |> List.map (fun (id, name, color_hex, color_rgb, coord) ->
+           make_rival id name color_hex color_rgb coord)
+  in
+  let ships = player :: (rivals @ [ throne_guardian ]) in
   let game_state =
     { map_radius = clamped_radius
     ; turn = 1
     ; winner_id = -1
     ; reveal_all_fog = false
+    ; difficulty
+    ; config = cfg
+    ; coronation = None
     ; ships
     ; sectors = CoordMap.empty
     ; logs = []
@@ -531,6 +559,16 @@ let create ?(radius = 6) ?(seed = 0) () =
     ; reachable_hexes = CoordSet.empty
     ; random_state = initial_seed
     }
+  in
+  let scale_amount amount =
+    if amount <= 0 then 0
+    else max 1 (int_of_float (Float.round (float_of_int amount *. cfg.deposit_mult)))
+  in
+  let scale_deposits resources =
+    resources.metal <- scale_amount resources.metal;
+    resources.fuel <- scale_amount resources.fuel;
+    resources.research <- scale_amount resources.research;
+    resources.crystals <- scale_amount resources.crystals
   in
   for q_coord = -clamped_radius to clamped_radius do
     let min_r = max (-clamped_radius) (-q_coord - clamped_radius) in
@@ -559,7 +597,7 @@ let create ?(radius = 6) ?(seed = 0) () =
           ; research = random_in_range game_state 45 75
           ; crystals = random_in_range game_state 20 40
           };
-        if random_in_range game_state 0 99 < 40 then begin
+        if random_in_range game_state 0 99 < cfg.picket_chance then begin
           let picket =
             { id = -10 - (abs (q_coord * 7 + r_coord))
             ; name = "Core Picket"
@@ -568,13 +606,13 @@ let create ?(radius = 6) ?(seed = 0) () =
             ; color_rgb = (217, 181, 102)
             ; coord
             ; alive = true
-            ; hull = 75
-            ; max_hull = 75
+            ; hull = cfg.picket_hull
+            ; max_hull = cfg.picket_hull
             ; fuel = 100
             ; max_fuel = 100
             ; actions_left = 0
             ; max_actions = 0
-            ; base_power = 20.0
+            ; base_power = cfg.picket_power
             ; cargo = empty_resources ()
             ; unlocked_skills = [ ReinforcedPlating ]
             ; cooldowns = []
@@ -625,6 +663,7 @@ let create ?(radius = 6) ?(seed = 0) () =
           if random_in_range game_state 0 99 < 22 then sector.has_anomaly <- true
         end
       end;
+      scale_deposits sector.deposits;
       sector.max_deposits <- copy_resources sector.deposits;
       game_state.sectors <- CoordMap.add coord sector game_state.sectors
     done
@@ -636,13 +675,14 @@ let create ?(radius = 6) ?(seed = 0) () =
      start_sector.sector_type <- StarSystem;
      start_sector.has_anomaly <- false;
      start_sector.deposits <- { metal = 65; fuel = 70; research = 55; crystals = 0 };
+     scale_deposits start_sector.deposits;
      start_sector.max_deposits <- copy_resources start_sector.deposits
    | None -> ());
 
   recompute_player_visibility game_state;
   recompute_reachable game_state;
   log_message game_state ~color:"#74c9e8"
-    "Evolve your Flagship with Skills, manage Fuel across sectors, defeat the Throne Guardian at (0,0) & claim the Crown!";
+    "Evolve your Flagship with Skills, manage Fuel across sectors, defeat the Throne Guardian at (0,0), claim the Crown and hold the Throne to complete your Coronation!";
   game_state
 
 let push_callout game_state coord text rgb =
@@ -659,7 +699,10 @@ let preview_refuel_amount game_state (ship : flagship) =
   match get_sector game_state ship.coord with
   | Some sector when sector.deposits.fuel > 0 && ship.fuel < ship.max_fuel ->
     let siphon_mult = if has_skill ship PlasmaSiphon then 1.50 else 1.0 in
-    let max_gather = int_of_float (Float.round (36.0 *. siphon_mult)) in
+    let max_gather =
+      int_of_float
+        (Float.round (float_of_int game_state.config.refuel_amount *. siphon_mult))
+    in
     min sector.deposits.fuel (min max_gather (ship.max_fuel - ship.fuel))
   | _ -> 0
 
@@ -670,9 +713,9 @@ let preview_harvest_amounts game_state (ship : flagship) =
     let take available base_amt =
       min available (int_of_float (Float.round (float_of_int base_amt *. siphon_mult)))
     in
-    ( take sector.deposits.metal 28
-    , take sector.deposits.research 24
-    , take sector.deposits.crystals 12 )
+    ( take sector.deposits.metal game_state.config.harvest_metal
+    , take sector.deposits.research game_state.config.harvest_research
+    , take sector.deposits.crystals game_state.config.harvest_crystals )
   | None -> (0, 0, 0)
 
 let resolve_anomaly game_state (ship : flagship) sector =
@@ -720,7 +763,10 @@ let refuel_ship game_state (ship : flagship) ~free_action ~yield_multiplier =
     | Some sector when sector.deposits.fuel > 0 && ship.fuel < ship.max_fuel ->
       let siphon_mult = if has_skill ship PlasmaSiphon then 1.50 else 1.0 in
       let max_gather =
-        int_of_float (Float.round (36.0 *. siphon_mult *. yield_multiplier))
+        int_of_float
+          (Float.round
+             (float_of_int game_state.config.refuel_amount *. siphon_mult
+            *. yield_multiplier))
       in
       let tank_space = ship.max_fuel - ship.fuel in
       let gathered = min sector.deposits.fuel (min max_gather tank_space) in
@@ -755,9 +801,9 @@ let harvest_sector game_state (ship : flagship) ~free_action ~yield_multiplier =
       let take available base_amt =
         min available (int_of_float (Float.round (float_of_int base_amt *. mult)))
       in
-      let got_m = take sector.deposits.metal 28 in
-      let got_r = take sector.deposits.research 24 in
-      let got_c = take sector.deposits.crystals 12 in
+      let got_m = take sector.deposits.metal game_state.config.harvest_metal in
+      let got_r = take sector.deposits.research game_state.config.harvest_research in
+      let got_c = take sector.deposits.crystals game_state.config.harvest_crystals in
       if got_m + got_r + got_c <= 0 then false
       else begin
         sector.deposits.metal <- sector.deposits.metal - got_m;
@@ -839,6 +885,31 @@ let resolve_ship_combat game_state (attacker : flagship) (defender : flagship) =
            attacker.name defender.name actual_att_dmg def_damage)
   end
 
+let claimant_still_holds_throne game_state =
+  match game_state.coronation with
+  | None -> false
+  | Some c ->
+    List.exists
+      (fun (ship : flagship) ->
+        ship.id = c.claimant_id && ship.alive && ship.coord = { q = 0; r = 0 })
+      game_state.ships
+
+let break_coronation_if_lost game_state =
+  match game_state.coronation with
+  | None -> ()
+  | Some c ->
+    if not (claimant_still_holds_throne game_state) then begin
+      let claimant_name =
+        match List.find_opt (fun (ship : flagship) -> ship.id = c.claimant_id) game_state.ships with
+        | Some ship -> ship.name
+        | None -> "The claimant"
+      in
+      game_state.coronation <- None;
+      log_message game_state ~color:"#d9b566"
+        (Printf.sprintf "Coronation interrupted — %s no longer holds the Throne!"
+           claimant_name)
+    end
+
 let move_or_attack_ship game_state (ship : flagship) destination_coord =
   if (not ship.alive) || ship.actions_left <= 0 || game_state.winner_id <> -1 then false
   else if distance ship.coord destination_coord <> 1 then false
@@ -870,6 +941,7 @@ let move_or_attack_ship game_state (ship : flagship) destination_coord =
          (* Attack costs 1 Action *)
          ship.actions_left <- ship.actions_left - 1;
          resolve_ship_combat game_state ship target_ship;
+         break_coronation_if_lost game_state;
          if ship.id = 0 then begin
            recompute_player_visibility game_state;
            select_hex game_state (Some ship.coord)
@@ -892,6 +964,7 @@ let move_or_attack_ship game_state (ship : flagship) destination_coord =
            ship.coord <- destination_coord;
            if destination_sector.has_anomaly then
              resolve_anomaly game_state ship destination_sector;
+           break_coronation_if_lost game_state;
            if ship.id = 0 then begin
              recompute_player_visibility game_state;
              select_hex game_state (Some destination_coord)
@@ -1005,35 +1078,90 @@ let can_claim_crown game_state (ship : flagship) =
   && ship.actions_left > 0
   && ship.coord = { q = 0; r = 0 }
   && game_state.winner_id = -1
+  && (match game_state.coronation with
+      | Some c -> c.claimant_id <> ship.id
+      | None -> true)
 
 let claim_crown game_state (ship : flagship) =
   if not (can_claim_crown game_state ship) then false
   else begin
     ship.actions_left <- ship.actions_left - 1;
-    game_state.winner_id <- ship.id;
+    let hold_turns = game_state.config.crown_hold_turns in
+    game_state.coronation <-
+      Some { claimant_id = ship.id; turns_left = hold_turns };
     log_message game_state ~color:"#f0d068"
-      (Printf.sprintf "VICTORY: %s has claimed the Galactic Crown and become SPACE KING!"
-         ship.name);
+      (Printf.sprintf
+         "%s seized the Throne! Hold the Galactic Core for %d turn%s to complete the Coronation."
+         ship.name hold_turns (if hold_turns = 1 then "" else "s"));
     recompute_reachable game_state;
     true
   end
 
 let run_ai_ship_turn game_state (ship : flagship) =
   if ship.alive && ship.is_ai && ship.id > 0 then begin
+    let cfg = game_state.config in
+    let throne = { q = 0; r = 0 } in
     (* Unlock any affordable skill *)
     List.iter
       (fun (info : skill_info) ->
         if can_unlock_skill ship info.id then ignore (unlock_skill game_state ship info.id))
       all_skills;
+    let try_active_skill skill condition =
+      condition
+      && has_skill ship skill
+      && skill_cooldown_left ship skill = 0
+      && activate_skill game_state ship skill
+    in
+    let crown_against_us =
+      match game_state.coronation with
+      | Some c -> c.claimant_id <> ship.id
+      | None -> false
+    in
+    let use_support_skills () =
+      if cfg.ai_skill_level >= 1 then
+        ignore
+          (try_active_skill NaniteRepair
+             (ship.hull * 100 <= ship.max_hull * 45));
+      if cfg.ai_skill_level >= 2 then begin
+        ignore
+          (try_active_skill OverclockHarvester
+             (match get_sector game_state ship.coord with
+              | Some sec ->
+                sec.deposits.fuel > 0 || sec.deposits.metal > 0
+                || sec.deposits.research > 0 || sec.deposits.crystals > 0
+              | None -> false));
+        ignore (try_active_skill WarpSurge (distance ship.coord throne > 1))
+      end
+    in
+    use_support_skills ();
+    let harvest_needed () =
+      match get_sector game_state ship.coord with
+      | Some sec ->
+        (sec.deposits.metal > 0 || sec.deposits.research > 0 || sec.deposits.crystals > 0)
+        && (ship.cargo.research < 35 || ship.cargo.metal < 30)
+      | None -> false
+    in
+    let fuel_low () = ship.fuel < (if cfg.ai_skill_level >= 2 then 45 else 35) in
     while ship.actions_left > 0 && ship.alive && game_state.winner_id = -1 do
-      if ship.coord = { q = 0; r = 0 } then ignore (claim_crown game_state ship)
-      else if ship.fuel < 35
-              && refuel_ship game_state ship ~free_action:false ~yield_multiplier:1.0
+      if ship.coord = throne then begin
+        ignore (claim_crown game_state ship);
+        (* Hold the throne instead of wandering off during the countdown *)
+        ship.actions_left <- 0
+      end
+      else if fuel_low () && refuel_ship game_state ship ~free_action:false ~yield_multiplier:1.0 then ()
+      else if harvest_needed () && harvest_sector game_state ship ~free_action:false ~yield_multiplier:1.0 then ()
+      else if
+        try_active_skill NaniteRepair (ship.hull * 100 <= ship.max_hull * 55)
       then ()
-      else if ship.cargo.research < 35
-              && harvest_sector game_state ship ~free_action:false ~yield_multiplier:1.0
+      else if
+        try_active_skill WarpSurge (cfg.ai_skill_level >= 2 && distance ship.coord throne > 1)
       then ()
       else begin
+        let center_weight =
+          2.5
+          +. (if crown_against_us then float_of_int cfg.ai_crown_rush *. 2.5 else 0.0)
+        in
+        let resource_need = ship.cargo.research < 50 || ship.cargo.metal < 45 in
         let best_coord = ref ship.coord in
         let best_score = ref (-1e9) in
         List.iter
@@ -1041,26 +1169,108 @@ let run_ai_ship_turn game_state (ship : flagship) =
             match get_sector game_state candidate with
             | None -> ()
             | Some sec ->
-              let score = ref (float_of_int (game_state.map_radius - distance { q = 0; r = 0 } candidate) *. 2.5) in
-              if ship.fuel < 45 && sec.deposits.fuel > 25 then score := !score +. 6.0;
-              if sec.has_anomaly then score := !score +. 4.0;
-              (match ship_at_coord game_state candidate with
-               | Some other when other.id <> ship.id ->
-                 if ship_effective_power ship > ship_effective_power other *. 1.1 then
-                   score := !score +. 5.0
-                 else score := !score -. 18.0
-               | _ -> ());
-              if !score > !best_score then begin
-                best_score := !score;
-                best_coord := candidate
+              let enemy_here =
+                match ship_at_coord game_state candidate with
+                | Some other when other.id <> ship.id -> Some other
+                | _ -> None
+              in
+              let can_enter =
+                match enemy_here with
+                | None -> true
+                | Some other ->
+                  let taken, _dealt, will_destroy = estimate_combat_damage ship other in
+                  let survives = ship.hull > taken in
+                  let winning_matchup =
+                    ship_effective_power ship
+                    > ship_effective_power other *. cfg.ai_aggression
+                  in
+                  let is_claimant =
+                    match game_state.coronation with
+                    | Some c -> c.claimant_id = other.id
+                    | None -> false
+                  in
+                  let can_rush_claimant =
+                    is_claimant && cfg.ai_crown_rush >= 2
+                  in
+                  let sacrificial_rush = can_rush_claimant && will_destroy in
+                  (survives || sacrificial_rush)
+                  && (will_destroy || winning_matchup || can_rush_claimant)
+              in
+              if can_enter then begin
+                let score =
+                  ref
+                    (float_of_int
+                       (game_state.map_radius - distance throne candidate)
+                     *. center_weight)
+                in
+                if fuel_low () && sec.deposits.fuel > 25 then score := !score +. 6.0;
+                if sec.has_anomaly then score := !score +. 4.0;
+                if
+                  resource_need
+                  && (sec.deposits.metal > 0 || sec.deposits.research > 0
+                      || sec.deposits.crystals > 0)
+                then score := !score +. (if cfg.ai_skill_level >= 1 then 2.0 else 1.0);
+                (match enemy_here with
+                 | Some other ->
+                   let bonus =
+                     match game_state.coronation with
+                     | Some c when c.claimant_id = other.id -> 8.0
+                     | _ -> 4.0
+                   in
+                   score := !score +. bonus
+                 | None -> ());
+                if !score > !best_score then begin
+                  best_score := !score;
+                  best_coord := candidate
+                end
               end)
           (neighbors ship.coord);
-        if !best_coord <> ship.coord then
+        if !best_coord <> ship.coord then begin
+          let target_enemy =
+            match ship_at_coord game_state !best_coord with
+            | Some other when other.id <> ship.id -> Some other
+            | _ -> None
+          in
+          (match target_enemy with
+           | Some _ ->
+             if cfg.ai_skill_level >= 1 then
+               ignore (try_active_skill NovaSalvo true)
+           | None -> ());
           ignore (move_or_attack_ship game_state ship !best_coord)
+        end
         else ship.actions_left <- 0
       end
     done
   end
+
+let advance_coronation game_state =
+  if game_state.winner_id = -1 then
+    match game_state.coronation with
+    | None -> ()
+    | Some c ->
+      if not (claimant_still_holds_throne game_state) then
+        break_coronation_if_lost game_state
+      else begin
+        c.turns_left <- c.turns_left - 1;
+        let claimant_name =
+          match List.find_opt (fun (ship : flagship) -> ship.id = c.claimant_id) game_state.ships with
+          | Some ship -> ship.name
+          | None -> "Claimant"
+        in
+        if c.turns_left <= 0 then begin
+          game_state.winner_id <- c.claimant_id;
+          game_state.coronation <- None;
+          log_message game_state ~color:"#f0d068"
+            (Printf.sprintf
+               "VICTORY: %s completed the Coronation and became SPACE KING!"
+               claimant_name)
+        end
+        else
+          log_message game_state ~color:"#f0d068"
+            (Printf.sprintf
+               "Coronation in progress: %s must hold the Throne for %d more turn%s."
+               claimant_name c.turns_left (if c.turns_left = 1 then "" else "s"))
+      end
 
 let end_turn game_state =
   if game_state.winner_id = -1 then begin
@@ -1078,6 +1288,7 @@ let end_turn game_state =
               ship.cooldowns
         end)
       game_state.ships;
+    advance_coronation game_state;
     recompute_player_visibility game_state;
     recompute_reachable game_state
   end

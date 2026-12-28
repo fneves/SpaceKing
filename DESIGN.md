@@ -76,6 +76,12 @@ Four resources total — three core, one rare strategic:
 - All surviving AI empires immediately enter **Coalition Rush** mode, prioritizing attacks on the claimant's Core sectors and Supply Relays.
 - Survive 5 turns → **Victory (Space King)**. Losing the Throne or dropping below 3 Core Ring sectors resets the countdown.
 
+### 2.7 Difficulty Tiers & Coronation (Current Build)
+- **Cadet:** forgiving rival stats, richer deposits, weaker Core pickets, 3-turn Coronation. AI does not use active skills and rarely contests the Core.
+- **Captain:** balanced rival stats, standard deposits, 5-turn Coronation. AI uses Nova Salvo / Nanite Repair and applies moderate Crown pressure.
+- **Admiral:** 4 rivals with 3 AP, smarter AI using all active skills, scarcer deposits, tougher Core pickets, 5-turn Coronation with aggressive coalition rush.
+- **Win Condition (implemented):** Defeat the Throne Guardian at `(0,0)`, spend 1 AP to begin the Coronation, then keep the flagship on the Throne for the full countdown. Leaving the Throne or losing the flagship cancels it. Rivals can also claim and hold the Throne.
+
 ---
 
 ## 3. Technical Architecture (Single-Codebase C++ for Web & Desktop)

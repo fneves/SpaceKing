@@ -82,8 +82,11 @@ let start_application () =
   in
   let context = canvas##getContext Dom_html._2d_ in
 
+  let selected_difficulty = ref Difficulty.Captain in
   let game_state_ref =
-    ref (Game_state.create ~radius:6 ~seed:(current_time_seed ()) ())
+    ref
+      (Game_state.create ~radius:6 ~seed:(current_time_seed ())
+         ~difficulty:!selected_difficulty ())
   in
   let camera = create_camera () in
   let animations = create_animation_state () in
@@ -235,6 +238,7 @@ let start_application () =
         (Printf.sprintf
            {|<div class="top-pill glass">
                <span class="turn-tag">T%d</span>
+               <span class="diff-tag diff-%s">%s</span>
                %s
                <span class="sep"></span>
                <span class="stat" title="Fuel — pays for jumps (currently %d Fuel per jump). Refuel at green Fuel deposits."><i class="dot dot-f"></i><small>FUEL</small> <b>%d</b><small>/%d</small></span>
@@ -252,6 +256,8 @@ let start_application () =
              </div>
              %s|}
            game_state.turn
+           (Difficulty.key game_state.difficulty)
+           (Difficulty.short_label game_state.difficulty)
            ap_badge_html
            (ship_jump_fuel_cost player)
            player.fuel player.max_fuel
@@ -289,10 +295,42 @@ let start_application () =
     (* 2. Compact Banner (only if user dismissed End-of-Run screen to inspect the map) *)
     let banner_element = require_element "hud-banner" in
     let is_game_over = (not player.alive) || game_state.winner_id <> -1 in
-    let banner_html =
+    let end_banner =
       if (not !in_start_menu) && is_game_over && !dismissed_end_overlay then
         {|<button class="banner banner-cta" data-action="show-end-screen">Expedition Ended · View Summary / New Game</button>|}
       else ""
+    in
+    let coronation_banner =
+      if (not !in_start_menu) && not is_game_over then
+        match game_state.coronation with
+        | Some c when c.turns_left > 0 ->
+          let claimant_name =
+            match
+              List.find_opt
+                (fun (s : flagship) -> s.id = c.claimant_id)
+                game_state.ships
+            with
+            | Some ship -> ship.name
+            | None -> "Claimant"
+          in
+          let is_player = c.claimant_id = 0 in
+          let text =
+            if is_player then
+              Printf.sprintf "CORONATION · Hold the Throne — %d turn%s left"
+                c.turns_left (if c.turns_left = 1 then "" else "s")
+            else
+              Printf.sprintf "%s'S CORONATION · %d turn%s left — Stop them!"
+                (escape_html claimant_name) c.turns_left
+                (if c.turns_left = 1 then "" else "s")
+          in
+          Printf.sprintf {|<div class="banner %s">%s</div>|}
+            (if is_player then "banner-coronation" else "banner-danger")
+            text
+        | _ -> ""
+      else ""
+    in
+    let banner_html =
+      if end_banner <> "" then end_banner else coronation_banner
     in
     banner_element##.innerHTML := Js.string banner_html;
 
@@ -305,6 +343,12 @@ let start_application () =
           {|<button class="size-pill %s" data-action="set-size-%d"><b>%s</b><small>%s</small></button>|}
           (if !selected_map_radius = rad then "active" else "")
           rad title subtitle
+      in
+      let diff_btn diff =
+        Printf.sprintf
+          {|<button class="size-pill %s" data-action="set-difficulty-%s"><b>%s</b><small>%s</small></button>|}
+          (if !selected_difficulty = diff then "active" else "")
+          (Difficulty.key diff) (Difficulty.label diff) (Difficulty.tagline diff)
       in
       overlay_element##.innerHTML :=
         Js.string
@@ -332,6 +376,10 @@ let start_application () =
                    <div class="size-row">
                      %s%s%s
                    </div>
+                   <div class="menu-section-label">Difficulty</div>
+                   <div class="size-row difficulty-row">
+                     %s%s%s
+                   </div>
                    <button class="cta-primary" data-action="start-game">LAUNCH EXPEDITION</button>
                    <div class="end-secondary-row">
                      <button class="cta-secondary" data-action="toggle-guide">How to Play</button>
@@ -341,7 +389,10 @@ let start_application () =
                </div>|}
              (size_btn 5 "Quick" "91 sectors")
              (size_btn 6 "Standard" "127 sectors")
-             (size_btn 7 "Epic" "169 sectors"))
+             (size_btn 7 "Epic" "169 sectors")
+             (diff_btn Difficulty.Cadet)
+             (diff_btn Difficulty.Captain)
+             (diff_btn Difficulty.Admiral))
     end
     else if (not !in_start_menu) && is_game_over && not !dismissed_end_overlay then begin
       overlay_element##.classList##remove (Js.string "hidden");
@@ -360,7 +411,7 @@ let start_application () =
           ( "victory"
           , "GALACTIC CORONATION"
           , "SPACE KING"
-          , "You shattered the Core Guardians and claimed the Imperial Throne. The galaxy kneels before your Flagship."
+          , "You shattered the Core Guardians, held the Throne through the Coronation, and claimed the Imperial Crown. The galaxy kneels before your Flagship."
           , "assets/throne_citadel.png" )
         else if not player.alive then
           ( "defeat"
@@ -372,7 +423,7 @@ let start_application () =
           ( "defeat"
           , "THRONE SEIZED BY RIVAL"
           , "CROWN LOST"
-          , "A rival Flagship reached the Galactic Core first and claimed the Crown. Launch a new run and race them to the center."
+          , "A rival Flagship survived the Coronation and claimed the Crown. Launch a new run and break their hold before the countdown ends."
           , "assets/throne_citadel.png" )
       in
       overlay_element##.innerHTML :=
@@ -397,7 +448,9 @@ let start_application () =
                    </div>
                  </div>
                </div>|}
-             theme_cls hero_img kicker headline subtitle
+             theme_cls hero_img
+             (Printf.sprintf "%s · %s" (Difficulty.label game_state.difficulty) kicker)
+             headline subtitle
              game_state.turn skill_count rivals_destroyed final_hull_name)
     end
     else begin
@@ -545,7 +598,7 @@ let start_application () =
                 if show_claim then
                   Buffer.add_string html_buffer
                     (Printf.sprintf
-                       {|<button class="act-btn primary" data-action="claim-crown"><span>%s Claim Galactic Crown</span><span>1 AP</span></button>|}
+                       {|<button class="act-btn primary" data-action="claim-crown"><span>%s Begin Coronation</span><span>1 AP</span></button>|}
                        svg_crown_sm);
 
                 if show_refuel_button || can_harvest then begin
@@ -590,7 +643,14 @@ let start_application () =
                 if action_hint <> "" then
                   Buffer.add_string html_buffer
                     (Printf.sprintf {|<div class="action-hint">%s</div>|} action_hint)
-              end
+              end;
+              (match game_state.coronation with
+               | Some c when c.claimant_id = 0 && player.coord = { q = 0; r = 0 } ->
+                 Buffer.add_string html_buffer
+                   (Printf.sprintf
+                      {|<div class="action-hint coronation-hint">Coronation underway — hold the Throne for %d more turn%s!</div>|}
+                      c.turns_left (if c.turns_left = 1 then "" else "s"))
+               | _ -> ())
             end
           end;
 
@@ -654,7 +714,8 @@ let start_application () =
                  <div class="guide-card"><b>Fuel &amp; Jumps</b><b>Fuel</b> is spent every time you jump. Stand on a sector with a green <b>Fuel</b> deposit and <b>Refuel</b> (1 AP) before your tank runs dry.</div>
                  <div class="guide-card"><b>Resources &amp; Harvesting</b><b>Metal (M)</b>, <b>Research (R)</b> and rare <b>Core Crystals (C)</b> are spent in the <b>Evolution Tree (⚡)</b> to upgrade your hull and unlock skills. Stand on a resource sector and <b>Harvest</b> (1 AP) to bank them. Deposits are <b>finite and never refill</b> — expand toward the rich Galactic Core!</div>
                  <div class="guide-card"><b>Skills &amp; Evolution (⚡)</b>Spend harvested Metal, Research &amp; Crystals in the Skill Tree to evolve your hull and unlock <b>Active Skills</b> (Warp Surge for 3x exploration, Overclock Beam, Nanite Repair, Nova Salvo) that trigger for 0 AP on a cooldown.</div>
-                 <div class="guide-card"><b>How to Win</b>Evolve your ship, defeat the <b>Throne Guardian</b> at the Galactic Core <b>(0,0)</b>, and tap <b>Claim Galactic Crown</b>!</div>
+                 <div class="guide-card"><b>Difficulty</b><b>Cadet</b>: forgiving rivals, richer deposits and a shorter Coronation. <b>Captain</b>: balanced race. <b>Admiral</b>: 4 rivals, smarter AI, scarcer deposits, tougher Core and a longer Coronation.</div>
+                 <div class="guide-card"><b>How to Win</b>Defeat the <b>Throne Guardian</b> at the Galactic Core <b>(0,0)</b>, tap <b>Begin Coronation</b>, then hold the Throne for the full countdown while rival empires rush to stop you!</div>
                </div>|}
              svg_close)
     end
@@ -939,7 +1000,8 @@ let start_application () =
       refresh_all ()
     | "start-game" ->
       game_state_ref :=
-        Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ()) ();
+        Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ())
+          ~difficulty:!selected_difficulty ();
       in_start_menu := false;
       dismissed_end_overlay := false;
       last_selected_coord := None;
@@ -958,6 +1020,15 @@ let start_application () =
     | "set-size-7" ->
       selected_map_radius := 7;
       refresh_all ()
+    | "set-difficulty-cadet" ->
+      selected_difficulty := Difficulty.Cadet;
+      refresh_all ()
+    | "set-difficulty-captain" ->
+      selected_difficulty := Difficulty.Captain;
+      refresh_all ()
+    | "set-difficulty-admiral" ->
+      selected_difficulty := Difficulty.Admiral;
+      refresh_all ()
     | "open-menu" ->
       in_start_menu := true;
       show_options_menu := false;
@@ -974,7 +1045,8 @@ let start_application () =
       refresh_all ()
     | "new-map" ->
       game_state_ref :=
-        Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ()) ();
+        Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ())
+          ~difficulty:!selected_difficulty ();
       in_start_menu := false;
       dismissed_end_overlay := false;
       last_selected_coord := None;

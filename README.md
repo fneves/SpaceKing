@@ -17,6 +17,8 @@ A turn-based sci-fi 4X / tactical flagship strategy game on a hex-tiled galaxy, 
 ## Gameplay Overview
 
 - **Hex Galaxy Sizes:** Choose between **Quick** (91 sectors), **Standard** (127 sectors), or **Epic** (169 sectors).
+- **Difficulty Tiers:** Choose **Cadet** (forgiving rivals, richer deposits, shorter Coronation), **Captain** (balanced), or **Admiral** (4 rivals, smarter AI using active skills, scarcer deposits, tougher Core).
+- **Coronation Countdown:** Defeat the Throne Guardian, claim the Crown, then hold the Galactic Throne through a multi-turn Coronation while rival empires rush to stop you.
 - **Finite Sector Deposits:** Star systems, asteroid belts, and nebulae hold finite Fuel, Metal (`M`), Research (`R`), and Core Crystal (`C`) reserves—pushing expansion toward the Galactic Core rather than turtling.
 - **Flagship Progression:** Spend harvested resources to evolve your flagship across three 3-tier skill branches (`Propulsion`, `Systems`, `Armament`), unlocking passive bonuses and active cooldown abilities.
 - **Galactic Core Objective:** Navigate toward `CORE`, battle rival empires, and seize the Galactic Core Ring.

@@ -101,6 +101,29 @@ html, body {
   letter-spacing: 0.04em;
 }
 
+.diff-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(116, 201, 232, 0.28);
+  color: var(--accent);
+  background: rgba(116, 201, 232, 0.10);
+}
+
+.diff-tag.diff-cadet {
+  color: var(--green);
+  border-color: rgba(88, 201, 150, 0.30);
+  background: rgba(88, 201, 150, 0.10);
+}
+
+.diff-tag.diff-admiral {
+  color: var(--red);
+  border-color: rgba(217, 107, 124, 0.35);
+  background: rgba(217, 107, 124, 0.12);
+}
+
 .moves-pill {
   font-size: 11px;
   font-weight: 600;
@@ -250,6 +273,18 @@ html, body {
   color: var(--gold);
 }
 
+.banner.banner-coronation {
+  background: rgba(24, 38, 56, 0.92);
+  border-color: rgba(116, 201, 232, 0.60);
+  color: #dff6ff;
+}
+
+.banner.banner-danger {
+  background: rgba(48, 16, 22, 0.92);
+  border-color: rgba(217, 107, 124, 0.65);
+  color: #ffd5dc;
+}
+
 /* Compact Floating Sector Card (Non-Obstructive) */
 #hud-inspector {
   position: fixed;
@@ -379,6 +414,13 @@ html, body {
   border: 1px solid rgba(116, 201, 232, 0.14);
   border-radius: 6px;
   padding: 6px 8px;
+}
+
+.action-hint.coronation-hint {
+  color: var(--gold);
+  background: rgba(217, 181, 102, 0.09);
+  border-color: rgba(217, 181, 102, 0.30);
+  font-weight: 600;
 }
 
 /* Compact Horizontal Mini Deposit Bars */
@@ -1278,6 +1320,21 @@ html, body {
   max-width: 360px;
 }
 
+.menu-section-label {
+  width: 100%;
+  text-align: left;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+
+.difficulty-row {
+  margin-top: 2px;
+}
+
 .size-row {
   width: 100%;
   display: grid;
@@ -1706,6 +1763,10 @@ body {
     top: calc(88px + var(--safe-top));
   }
 
+  #hud-banner {
+    top: calc(92px + var(--safe-top));
+  }
+
   #hud-inspector {
     left: 12px;
     right: 12px;
@@ -1716,6 +1777,12 @@ body {
 
   #hud-restore {
     bottom: calc(58px + var(--safe-bottom));
+  }
+}
+
+@media (max-width: 480px) {
+  .diff-tag {
+    display: none;
   }
 }
 
