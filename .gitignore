@@ -1,0 +1,5 @@
+_build/
+dist/
+.firebase/
+.env*
+.DS_Store

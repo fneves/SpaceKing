@@ -1,0 +1,1050 @@
+open Hex
+
+type sector_type =
+  | Void
+  | StarSystem
+  | AsteroidBelt
+  | Nebula
+  | CoreRing
+  | Throne
+
+type visibility =
+  | Unexplored
+  | Explored
+  | Visible
+
+type ship_class =
+  | Scout
+  | Harvester
+  | Frigate
+  | Cruiser
+  | Dreadnought
+
+type skill_id =
+  | IonEfficiency
+  | WarpSurge
+  | DeepScanner
+  | PlasmaSiphon
+  | OverclockHarvester
+  | NaniteRepair
+  | ReinforcedPlating
+  | NovaSalvo
+  | CoreRailgun
+
+type skill_branch =
+  | Propulsion
+  | Systems
+  | Armament
+
+type skill_info =
+  { id : skill_id
+  ; branch : skill_branch
+  ; tier : int
+  ; name : string
+  ; description : string
+  ; is_active : bool
+  ; cooldown_turns : int
+  ; cost_metal : int
+  ; cost_research : int
+  ; cost_crystals : int
+  ; prerequisite : skill_id option
+  }
+
+type resources =
+  { mutable metal : int
+  ; mutable fuel : int
+  ; mutable research : int
+  ; mutable crystals : int
+  }
+
+let empty_resources () = { metal = 0; fuel = 0; research = 0; crystals = 0 }
+
+let copy_resources source =
+  { metal = source.metal
+  ; fuel = source.fuel
+  ; research = source.research
+  ; crystals = source.crystals
+  }
+
+let resources_is_empty amount =
+  amount.metal <= 0 && amount.fuel <= 0 && amount.research <= 0 && amount.crystals <= 0
+
+type flagship =
+  { id : int (* 0 = Player, 1..3 = Rival AI, -1 = Throne/Core Guardian *)
+  ; name : string
+  ; is_ai : bool
+  ; color_hex : string
+  ; color_rgb : int * int * int
+  ; mutable coord : coord
+  ; mutable alive : bool
+  ; mutable hull : int
+  ; mutable max_hull : int
+  ; mutable fuel : int
+  ; mutable max_fuel : int
+  ; mutable actions_left : int
+  ; mutable max_actions : int
+  ; mutable base_power : float
+  ; mutable cargo : resources
+  ; mutable unlocked_skills : skill_id list
+  ; mutable cooldowns : (skill_id * int) list
+  ; mutable warp_surge_active : bool
+  ; mutable nova_salvo_active : bool
+  ; mutable facing_left : bool
+  }
+
+type sector =
+  { coord : coord
+  ; mutable sector_type : sector_type
+  ; mutable deposits : resources
+  ; mutable max_deposits : resources
+  ; mutable has_anomaly : bool
+  ; mutable player_visibility : visibility
+  }
+
+type log_entry =
+  { turn : int
+  ; text : string
+  ; color : string
+  }
+
+type battle_event =
+  { attacker_coord : coord
+  ; defender_coord : coord
+  ; attacker_id : int
+  ; defender_id : int
+  ; attacker_name : string
+  ; defender_name : string
+  ; attacker_rgb : int * int * int
+  ; defender_rgb : int * int * int
+  ; attacker_damage_taken : int
+  ; defender_damage_taken : int
+  ; attacker_won : bool
+  }
+
+type floating_callout_event =
+  { callout_coord : coord
+  ; callout_text : string
+  ; callout_rgb : int * int * int
+  }
+
+type siphon_event =
+  { siphon_coord : coord
+  ; siphon_rgb : int * int * int
+  }
+
+type t =
+  { mutable map_radius : int
+  ; mutable turn : int
+  ; mutable winner_id : int (* -1 = ongoing, 0 = player, 1..3 = rival *)
+  ; mutable reveal_all_fog : bool
+  ; mutable ships : flagship list
+  ; mutable sectors : sector CoordMap.t
+  ; mutable logs : log_entry list
+  ; mutable pending_battles : battle_event list
+  ; mutable pending_callouts : floating_callout_event list
+  ; mutable pending_siphons : siphon_event list
+  ; mutable selected_hex : coord option
+  ; mutable reachable_hexes : CoordSet.t
+  ; mutable random_state : int
+  }
+
+let all_skills : skill_info list =
+  [ { id = IonEfficiency
+    ; branch = Propulsion
+    ; tier = 1
+    ; name = "Ion Efficiency"
+    ; description = "-35% jump fuel cost (8 → 5) & +40 Max Fuel."
+    ; is_active = false
+    ; cooldown_turns = 0
+    ; cost_metal = 20
+    ; cost_research = 20
+    ; cost_crystals = 0
+    ; prerequisite = None
+    }
+  ; { id = WarpSurge
+    ; branch = Propulsion
+    ; tier = 2
+    ; name = "Warp Surge"
+    ; description = "+3 bonus Actions & +2 sensor range this turn."
+    ; is_active = true
+    ; cooldown_turns = 3
+    ; cost_metal = 30
+    ; cost_research = 35
+    ; cost_crystals = 0
+    ; prerequisite = Some IonEfficiency
+    }
+  ; { id = DeepScanner
+    ; branch = Propulsion
+    ; tier = 3
+    ; name = "Deep Scanner"
+    ; description = "+1 permanent vision radius & +1 Max Action/turn."
+    ; is_active = false
+    ; cooldown_turns = 0
+    ; cost_metal = 40
+    ; cost_research = 50
+    ; cost_crystals = 10
+    ; prerequisite = Some WarpSurge
+    }
+  ; { id = PlasmaSiphon
+    ; branch = Systems
+    ; tier = 1
+    ; name = "Plasma Siphon"
+    ; description = "+50% Fuel on Refuel & +45% yield on Harvest."
+    ; is_active = false
+    ; cooldown_turns = 0
+    ; cost_metal = 20
+    ; cost_research = 20
+    ; cost_crystals = 0
+    ; prerequisite = None
+    }
+  ; { id = OverclockHarvester
+    ; branch = Systems
+    ; tier = 2
+    ; name = "Overclock Beam"
+    ; description = "Free instant Harvest + Refuel at +50% yield."
+    ; is_active = true
+    ; cooldown_turns = 3
+    ; cost_metal = 35
+    ; cost_research = 35
+    ; cost_crystals = 0
+    ; prerequisite = Some PlasmaSiphon
+    }
+  ; { id = NaniteRepair
+    ; branch = Systems
+    ; tier = 3
+    ; name = "Nanite Repair"
+    ; description = "Free instant +45% Hull repair in deep space."
+    ; is_active = true
+    ; cooldown_turns = 4
+    ; cost_metal = 45
+    ; cost_research = 45
+    ; cost_crystals = 10
+    ; prerequisite = Some OverclockHarvester
+    }
+  ; { id = ReinforcedPlating
+    ; branch = Armament
+    ; tier = 1
+    ; name = "Alloy Plating"
+    ; description = "+40 Max Hull & +40% Weapon Power."
+    ; is_active = false
+    ; cooldown_turns = 0
+    ; cost_metal = 30
+    ; cost_research = 20
+    ; cost_crystals = 0
+    ; prerequisite = None
+    }
+  ; { id = NovaSalvo
+    ; branch = Armament
+    ; tier = 2
+    ; name = "Nova Salvo"
+    ; description = "+85% Attack Power on your next strike this turn."
+    ; is_active = true
+    ; cooldown_turns = 3
+    ; cost_metal = 35
+    ; cost_research = 40
+    ; cost_crystals = 0
+    ; prerequisite = Some ReinforcedPlating
+    }
+  ; { id = CoreRailgun
+    ; branch = Armament
+    ; tier = 3
+    ; name = "Core Railgun"
+    ; description = "+65% Weapon Power & Mk.III Dreadnought hull."
+    ; is_active = false
+    ; cooldown_turns = 0
+    ; cost_metal = 55
+    ; cost_research = 55
+    ; cost_crystals = 18
+    ; prerequisite = Some NovaSalvo
+    }
+  ]
+
+let skill_info_of_id target_id =
+  List.find (fun (info : skill_info) -> info.id = target_id) all_skills
+
+let sector_type_name = function
+  | Void -> "Deep Void"
+  | StarSystem -> "Star System"
+  | AsteroidBelt -> "Asteroid Belt"
+  | Nebula -> "Nebula"
+  | CoreRing -> "Core Ring"
+  | Throne -> "Galactic Throne"
+
+let has_skill (ship : flagship) target_skill =
+  List.mem target_skill ship.unlocked_skills
+
+let skill_cooldown_left (ship : flagship) target_skill =
+  match List.assoc_opt target_skill ship.cooldowns with
+  | Some turns -> turns
+  | None -> 0
+
+let ship_jump_fuel_cost (ship : flagship) =
+  if has_skill ship IonEfficiency then 5 else 8
+
+let ship_vision_radius (ship : flagship) =
+  let base_vision = 2 in
+  let scanner_bonus = if has_skill ship DeepScanner then 1 else 0 in
+  let warp_bonus = if ship.warp_surge_active then 2 else 0 in
+  base_vision + scanner_bonus + warp_bonus
+
+let ship_effective_power (ship : flagship) =
+  let plating_mult = if has_skill ship ReinforcedPlating then 1.40 else 1.0 in
+  let railgun_mult = if has_skill ship CoreRailgun then 1.65 else 1.0 in
+  let nova_mult = if ship.nova_salvo_active then 1.85 else 1.0 in
+  ship.base_power *. plating_mult *. railgun_mult *. nova_mult
+
+let ship_tier_number (ship : flagship) =
+  let skill_count = List.length ship.unlocked_skills in
+  if has_skill ship CoreRailgun || skill_count >= 5 then 3
+  else if has_skill ship ReinforcedPlating || has_skill ship PlasmaSiphon || skill_count >= 2 then 2
+  else 1
+
+let ship_display_title (ship : flagship) =
+  if ship.id = 0 then
+    match ship_tier_number ship with
+    | 3 -> "Mk.III Crownbreaker"
+    | 2 -> "Mk.II Vanguard Cruiser"
+    | _ -> "Mk.I Vanguard Corvette"
+  else ship.name
+
+let estimate_combat_damage (attacker : flagship) (defender : flagship) =
+  let att_power = ship_effective_power attacker in
+  let def_power = ship_effective_power defender in
+  let def_damage = max 12 (int_of_float (Float.round (att_power *. 1.8))) in
+  let att_damage =
+    if attacker.nova_salvo_active && att_power > def_power *. 1.3 then 0
+    else max 6 (int_of_float (Float.round (def_power *. 1.15)))
+  in
+  let will_destroy = defender.hull - def_damage <= 0 in
+  let actual_att_dmg = if will_destroy then att_damage / 2 else att_damage in
+  (actual_att_dmg, def_damage, will_destroy)
+
+let ship_chassis_class (ship : flagship) =
+  if has_skill ship CoreRailgun then Dreadnought
+  else if has_skill ship ReinforcedPlating || List.length ship.unlocked_skills >= 4 then Cruiser
+  else if has_skill ship PlasmaSiphon && not (has_skill ship ReinforcedPlating) then Harvester
+  else if List.length ship.unlocked_skills >= 1 then Frigate
+  else Scout
+
+let sector_has_initial_deposits sector = not (resources_is_empty sector.max_deposits)
+
+let sector_is_depleted sector =
+  sector_has_initial_deposits sector && resources_is_empty sector.deposits
+
+let sector_deposit_ratio sector =
+  let max_total =
+    sector.max_deposits.metal + sector.max_deposits.fuel
+    + sector.max_deposits.research + sector.max_deposits.crystals
+  in
+  if max_total <= 0 then 0.0
+  else
+    let current_total =
+      sector.deposits.metal + sector.deposits.fuel + sector.deposits.research
+      + sector.deposits.crystals
+    in
+    float_of_int current_total /. float_of_int max_total
+
+let next_random game_state =
+  let value = game_state.random_state in
+  let value = value lxor ((value lsl 13) land 0x3fffffff) in
+  let value = value lxor (value lsr 17) in
+  let value = value lxor ((value lsl 5) land 0x3fffffff) in
+  let value = if value = 0 then 1337 else value land 0x3fffffff in
+  game_state.random_state <- value;
+  value
+
+let random_in_range game_state minimum maximum =
+  if maximum <= minimum then minimum
+  else minimum + (next_random game_state mod (maximum - minimum + 1))
+
+let log_message game_state ?(color = "#c8e0ff") text =
+  let entry = { turn = game_state.turn; text; color } in
+  let updated_logs = entry :: game_state.logs in
+  let rec take count items =
+    if count <= 0 then []
+    else match items with [] -> [] | head :: tail -> head :: take (count - 1) tail
+  in
+  game_state.logs <- take 60 updated_logs
+
+let get_sector game_state coord = CoordMap.find_opt coord game_state.sectors
+
+let player_ship game_state =
+  List.find (fun (ship : flagship) -> ship.id = 0) game_state.ships
+
+let ship_at_coord game_state coord =
+  List.find_opt (fun (ship : flagship) -> ship.alive && ship.coord = coord) game_state.ships
+
+let recompute_player_visibility game_state =
+  CoordMap.iter
+    (fun _ sector ->
+      if sector.player_visibility = Visible then sector.player_visibility <- Explored)
+    game_state.sectors;
+  let player = player_ship game_state in
+  if player.alive then begin
+    let vision = ship_vision_radius player in
+    CoordMap.iter
+      (fun coord sector ->
+        if distance player.coord coord <= vision then
+          sector.player_visibility <- Visible)
+      game_state.sectors
+  end;
+  match get_sector game_state { q = 0; r = 0 } with
+  | Some throne when throne.player_visibility = Unexplored ->
+    throne.player_visibility <- Explored
+  | _ -> ()
+
+let recompute_reachable game_state =
+  game_state.reachable_hexes <- CoordSet.empty;
+  let player = player_ship game_state in
+  if player.alive && player.actions_left > 0 && game_state.winner_id = -1 then begin
+    let jump_cost = ship_jump_fuel_cost player in
+    let reachable = ref CoordSet.empty in
+    List.iter
+      (fun neighbor_coord ->
+        if CoordMap.mem neighbor_coord game_state.sectors then begin
+          (* Can move if we have fuel OR emergency limp with >10 hull; can always attack adjacent enemy *)
+          let has_enemy =
+            match ship_at_coord game_state neighbor_coord with
+            | Some other when other.id <> 0 -> true
+            | _ -> false
+          in
+          if has_enemy || player.fuel >= jump_cost || player.hull > 12 then
+            reachable := CoordSet.add neighbor_coord !reachable
+        end)
+      (neighbors player.coord);
+    game_state.reachable_hexes <- !reachable
+  end
+
+let select_hex game_state coord_option =
+  game_state.selected_hex <- coord_option;
+  recompute_reachable game_state
+
+let create ?(radius = 6) ?(seed = 0) () =
+  let clamped_radius = max 4 (min 8 radius) in
+  let initial_seed = if seed <> 0 then seed land 0x3fffffff else 0x1a2b3c4d in
+  let rim = clamped_radius - 1 in
+  let player_start = { q = -rim; r = rim } in
+  let player =
+    { id = 0
+    ; name = "Vanguard I"
+    ; is_ai = false
+    ; color_hex = "#6ec8e8"
+    ; color_rgb = (110, 200, 232)
+    ; coord = player_start
+    ; alive = true
+    ; hull = 100
+    ; max_hull = 100
+    ; fuel = 90
+    ; max_fuel = 100
+    ; actions_left = 3
+    ; max_actions = 3
+    ; base_power = 16.0
+    ; cargo = { metal = 25; fuel = 0; research = 20; crystals = 0 }
+    ; unlocked_skills = []
+    ; cooldowns = []
+    ; warp_surge_active = false
+    ; nova_salvo_active = false
+    ; facing_left = false
+    }
+  in
+  let make_rival id name color_hex color_rgb coord =
+    let wx, _ = hex_to_world coord 1.0 in
+    { id
+    ; name
+    ; is_ai = true
+    ; color_hex
+    ; color_rgb
+    ; coord
+    ; alive = true
+    ; hull = 90
+    ; max_hull = 90
+    ; fuel = 90
+    ; max_fuel = 100
+    ; actions_left = 2
+    ; max_actions = 2
+    ; base_power = 13.0
+    ; cargo = { metal = 20; fuel = 0; research = 15; crystals = 0 }
+    ; unlocked_skills = []
+    ; cooldowns = []
+    ; warp_surge_active = false
+    ; nova_salvo_active = false
+    ; facing_left = wx > 0.0
+    }
+  in
+  let throne_guardian =
+    { id = -1
+    ; name = "Throne Guardian"
+    ; is_ai = true
+    ; color_hex = "#d9b566"
+    ; color_rgb = (217, 181, 102)
+    ; coord = { q = 0; r = 0 }
+    ; alive = true
+    ; hull = 160
+    ; max_hull = 160
+    ; fuel = 100
+    ; max_fuel = 100
+    ; actions_left = 0
+    ; max_actions = 0
+    ; base_power = 34.0
+    ; cargo = empty_resources ()
+    ; unlocked_skills = [ ReinforcedPlating; CoreRailgun ]
+    ; cooldowns = []
+    ; warp_surge_active = false
+    ; nova_salvo_active = false
+    ; facing_left = false
+    }
+  in
+  let ships =
+    [ player
+    ; make_rival 1 "Vespera Raider" "#d99b52" (217, 155, 82) { q = rim; r = -rim }
+    ; make_rival 2 "Aether Seeker" "#a878d8" (168, 120, 216) { q = -rim; r = 0 }
+    ; make_rival 3 "Iron Corsair" "#d86b7c" (216, 107, 124) { q = rim; r = 0 }
+    ; throne_guardian
+    ]
+  in
+  let game_state =
+    { map_radius = clamped_radius
+    ; turn = 1
+    ; winner_id = -1
+    ; reveal_all_fog = false
+    ; ships
+    ; sectors = CoordMap.empty
+    ; logs = []
+    ; pending_battles = []
+    ; pending_callouts = []
+    ; pending_siphons = []
+    ; selected_hex = Some player_start
+    ; reachable_hexes = CoordSet.empty
+    ; random_state = initial_seed
+    }
+  in
+  for q_coord = -clamped_radius to clamped_radius do
+    let min_r = max (-clamped_radius) (-q_coord - clamped_radius) in
+    let max_r = min clamped_radius (-q_coord + clamped_radius) in
+    for r_coord = min_r to max_r do
+      let coord = { q = q_coord; r = r_coord } in
+      let dist = distance { q = 0; r = 0 } coord in
+      let sector =
+        { coord
+        ; sector_type = Void
+        ; deposits = empty_resources ()
+        ; max_deposits = empty_resources ()
+        ; has_anomaly = false
+        ; player_visibility = Unexplored
+        }
+      in
+      if dist = 0 then begin
+        sector.sector_type <- Throne;
+        sector.deposits <- { metal = 120; fuel = 120; research = 100; crystals = 100 }
+      end
+      else if dist = 1 then begin
+        sector.sector_type <- CoreRing;
+        sector.deposits <-
+          { metal = random_in_range game_state 65 100
+          ; fuel = random_in_range game_state 60 95
+          ; research = random_in_range game_state 45 75
+          ; crystals = random_in_range game_state 20 40
+          };
+        if random_in_range game_state 0 99 < 40 then begin
+          let picket =
+            { id = -10 - (abs (q_coord * 7 + r_coord))
+            ; name = "Core Picket"
+            ; is_ai = true
+            ; color_hex = "#d9b566"
+            ; color_rgb = (217, 181, 102)
+            ; coord
+            ; alive = true
+            ; hull = 75
+            ; max_hull = 75
+            ; fuel = 100
+            ; max_fuel = 100
+            ; actions_left = 0
+            ; max_actions = 0
+            ; base_power = 20.0
+            ; cargo = empty_resources ()
+            ; unlocked_skills = [ ReinforcedPlating ]
+            ; cooldowns = []
+            ; warp_surge_active = false
+            ; nova_salvo_active = false
+            ; facing_left = (let wx, _ = hex_to_world coord 1.0 in wx < 0.0)
+            }
+          in
+          game_state.ships <- game_state.ships @ [ picket ]
+        end
+      end
+      else begin
+        let roll = random_in_range game_state 0 99 in
+        if roll < 24 then begin
+          sector.sector_type <- Void;
+          if random_in_range game_state 0 99 < 20 then sector.has_anomaly <- true
+        end
+        else if roll < 58 then begin
+          sector.sector_type <- StarSystem;
+          sector.deposits <-
+            { metal = random_in_range game_state 45 80
+            ; fuel = random_in_range game_state 40 70
+            ; research = random_in_range game_state 35 65
+            ; crystals = 0
+            };
+          if random_in_range game_state 0 99 < 18 then sector.has_anomaly <- true
+        end
+        else if roll < 78 then begin
+          sector.sector_type <- AsteroidBelt;
+          sector.deposits <-
+            { metal = random_in_range game_state 75 115
+            ; fuel = random_in_range game_state 10 25
+            ; research = random_in_range game_state 10 20
+            ; crystals = if random_in_range game_state 0 10 > 6 then 12 else 0
+            }
+        end
+        else begin
+          sector.sector_type <- Nebula;
+          sector.deposits <-
+            { metal = random_in_range game_state 10 25
+            ; fuel = random_in_range game_state 85 130
+            ; research = random_in_range game_state 20 40
+            ; crystals = 0
+            };
+          if random_in_range game_state 0 99 < 22 then sector.has_anomaly <- true
+        end
+      end;
+      sector.max_deposits <- copy_resources sector.deposits;
+      game_state.sectors <- CoordMap.add coord sector game_state.sectors
+    done
+  done;
+
+  (* Make sure starting sector has nice initial resources *)
+  (match get_sector game_state player_start with
+   | Some start_sector ->
+     start_sector.sector_type <- StarSystem;
+     start_sector.has_anomaly <- false;
+     start_sector.deposits <- { metal = 65; fuel = 70; research = 55; crystals = 0 };
+     start_sector.max_deposits <- copy_resources start_sector.deposits
+   | None -> ());
+
+  recompute_player_visibility game_state;
+  recompute_reachable game_state;
+  log_message game_state ~color:"#74c9e8"
+    "Evolve your Flagship with Skills, manage Fuel across sectors, defeat the Throne Guardian at (0,0) & claim the Crown!";
+  game_state
+
+let push_callout game_state coord text rgb =
+  game_state.pending_callouts <-
+    { callout_coord = coord; callout_text = text; callout_rgb = rgb }
+    :: game_state.pending_callouts
+
+let push_siphon game_state coord rgb =
+  game_state.pending_siphons <-
+    { siphon_coord = coord; siphon_rgb = rgb }
+    :: game_state.pending_siphons
+
+let preview_refuel_amount game_state (ship : flagship) =
+  match get_sector game_state ship.coord with
+  | Some sector when sector.deposits.fuel > 0 && ship.fuel < ship.max_fuel ->
+    let siphon_mult = if has_skill ship PlasmaSiphon then 1.50 else 1.0 in
+    let max_gather = int_of_float (Float.round (36.0 *. siphon_mult)) in
+    min sector.deposits.fuel (min max_gather (ship.max_fuel - ship.fuel))
+  | _ -> 0
+
+let preview_harvest_amounts game_state (ship : flagship) =
+  match get_sector game_state ship.coord with
+  | Some sector ->
+    let siphon_mult = if has_skill ship PlasmaSiphon then 1.45 else 1.0 in
+    let take available base_amt =
+      min available (int_of_float (Float.round (float_of_int base_amt *. siphon_mult)))
+    in
+    ( take sector.deposits.metal 28
+    , take sector.deposits.research 24
+    , take sector.deposits.crystals 12 )
+  | None -> (0, 0, 0)
+
+let resolve_anomaly game_state (ship : flagship) sector =
+  sector.has_anomaly <- false;
+  let roll = random_in_range game_state 0 99 in
+  if roll < 35 then begin
+    let found_metal = random_in_range game_state 25 45 in
+    ship.cargo.metal <- ship.cargo.metal + found_metal;
+    if ship.id = 0 then begin
+      push_callout game_state sector.coord
+        (Printf.sprintf "+%d METAL" found_metal) (88, 201, 150);
+      log_message game_state ~color:"#58c996"
+        (Printf.sprintf "Salvaged +%d Metal from derelict wreck." found_metal)
+    end
+  end
+  else if roll < 70 then begin
+    let found_research = random_in_range game_state 25 45 in
+    let found_crystals = random_in_range game_state 6 12 in
+    ship.cargo.research <- ship.cargo.research + found_research;
+    ship.cargo.crystals <- ship.cargo.crystals + found_crystals;
+    if ship.id = 0 then begin
+      push_callout game_state sector.coord
+        (Printf.sprintf "+%d RES  +%d CRY" found_research found_crystals) (194, 146, 240);
+      log_message game_state ~color:"#c292f0"
+        (Printf.sprintf "Decoded ancient probe: +%d Research, +%d Crystals!"
+           found_research found_crystals)
+    end
+  end
+  else begin
+    let found_fuel = random_in_range game_state 30 50 in
+    ship.fuel <- min ship.max_fuel (ship.fuel + found_fuel);
+    if ship.id = 0 then begin
+      push_callout game_state sector.coord
+        (Printf.sprintf "+%d FUEL" found_fuel) (116, 201, 232);
+      log_message game_state ~color:"#74c9e8"
+        (Printf.sprintf "Siphoned +%d Fuel from drifting tanker!" found_fuel)
+    end
+  end
+
+let refuel_ship game_state (ship : flagship) ~free_action ~yield_multiplier =
+  if (not ship.alive) || game_state.winner_id <> -1 then false
+  else if (not free_action) && ship.actions_left <= 0 then false
+  else
+    match get_sector game_state ship.coord with
+    | Some sector when sector.deposits.fuel > 0 && ship.fuel < ship.max_fuel ->
+      let siphon_mult = if has_skill ship PlasmaSiphon then 1.50 else 1.0 in
+      let max_gather =
+        int_of_float (Float.round (36.0 *. siphon_mult *. yield_multiplier))
+      in
+      let tank_space = ship.max_fuel - ship.fuel in
+      let gathered = min sector.deposits.fuel (min max_gather tank_space) in
+      if gathered <= 0 then false
+      else begin
+        sector.deposits.fuel <- sector.deposits.fuel - gathered;
+        ship.fuel <- ship.fuel + gathered;
+        if not free_action then ship.actions_left <- ship.actions_left - 1;
+        if ship.id = 0 then begin
+          recompute_reachable game_state;
+          push_siphon game_state ship.coord (88, 224, 178);
+          push_callout game_state ship.coord
+            (Printf.sprintf "+%d FUEL" gathered) (88, 201, 150);
+          log_message game_state ~color:"#58c996"
+            (Printf.sprintf "Refueled +%d Fuel (%d/%d)." gathered ship.fuel ship.max_fuel)
+        end;
+        true
+      end
+    | _ -> false
+
+let harvest_sector game_state (ship : flagship) ~free_action ~yield_multiplier =
+  if (not ship.alive) || game_state.winner_id <> -1 then false
+  else if (not free_action) && ship.actions_left <= 0 then false
+  else
+    match get_sector game_state ship.coord with
+    | Some sector
+      when sector.deposits.metal > 0
+           || sector.deposits.research > 0
+           || sector.deposits.crystals > 0 ->
+      let siphon_mult = if has_skill ship PlasmaSiphon then 1.45 else 1.0 in
+      let mult = siphon_mult *. yield_multiplier in
+      let take available base_amt =
+        min available (int_of_float (Float.round (float_of_int base_amt *. mult)))
+      in
+      let got_m = take sector.deposits.metal 28 in
+      let got_r = take sector.deposits.research 24 in
+      let got_c = take sector.deposits.crystals 12 in
+      if got_m + got_r + got_c <= 0 then false
+      else begin
+        sector.deposits.metal <- sector.deposits.metal - got_m;
+        sector.deposits.research <- sector.deposits.research - got_r;
+        sector.deposits.crystals <- sector.deposits.crystals - got_c;
+        ship.cargo.metal <- ship.cargo.metal + got_m;
+        ship.cargo.research <- ship.cargo.research + got_r;
+        ship.cargo.crystals <- ship.cargo.crystals + got_c;
+        if not free_action then ship.actions_left <- ship.actions_left - 1;
+        if ship.id = 0 then begin
+          recompute_reachable game_state;
+          push_siphon game_state ship.coord (238, 194, 102);
+          let summary =
+            Printf.sprintf "+%dM  +%dR%s" got_m got_r
+              (if got_c > 0 then Printf.sprintf "  +%dC" got_c else "")
+          in
+          push_callout game_state ship.coord summary (217, 181, 102);
+          log_message game_state ~color:"#9db4d0"
+            (Printf.sprintf "Harvested +%dM +%dR%s." got_m got_r
+               (if got_c > 0 then Printf.sprintf " +%dC" got_c else ""))
+        end;
+        true
+      end
+    | _ -> false
+
+let resolve_ship_combat game_state (attacker : flagship) (defender : flagship) =
+  let att_power = ship_effective_power attacker in
+  let def_power = ship_effective_power defender in
+  let def_damage = max 12 (int_of_float (Float.round (att_power *. 1.8))) in
+  let att_damage =
+    if attacker.nova_salvo_active && att_power > def_power *. 1.3 then 0
+    else max 6 (int_of_float (Float.round (def_power *. 1.15)))
+  in
+  attacker.nova_salvo_active <- false;
+  defender.hull <- max 0 (defender.hull - def_damage);
+  let defender_destroyed = defender.hull <= 0 in
+  let actual_att_dmg = if defender_destroyed then att_damage / 2 else att_damage in
+  attacker.hull <- max 0 (attacker.hull - actual_att_dmg);
+  let attacker_destroyed = attacker.hull <= 0 in
+
+  if defender_destroyed then begin
+    defender.alive <- false;
+    (* Salvage loot from destroyed ship *)
+    attacker.cargo.metal <- attacker.cargo.metal + 25;
+    attacker.cargo.research <- attacker.cargo.research + 20;
+    attacker.cargo.crystals <-
+      attacker.cargo.crystals + if defender.id < 0 then 12 else 5
+  end;
+  if attacker_destroyed then attacker.alive <- false;
+
+  let attacker_won = defender_destroyed && not attacker_destroyed in
+  let event =
+    { attacker_coord = attacker.coord
+    ; defender_coord = defender.coord
+    ; attacker_id = attacker.id
+    ; defender_id = defender.id
+    ; attacker_name = attacker.name
+    ; defender_name = defender.name
+    ; attacker_rgb = attacker.color_rgb
+    ; defender_rgb = defender.color_rgb
+    ; attacker_damage_taken = actual_att_dmg
+    ; defender_damage_taken = def_damage
+    ; attacker_won
+    }
+  in
+  game_state.pending_battles <- event :: game_state.pending_battles;
+
+  if attacker_won then attacker.coord <- defender.coord;
+
+  if attacker.id = 0 || defender.id = 0 then begin
+    if defender_destroyed then
+      log_message game_state
+        ~color:(if attacker.id = 0 then "#58c996" else "#d96b7c")
+        (Printf.sprintf "%s destroyed %s! (-%d Hull taken)"
+           attacker.name defender.name actual_att_dmg)
+    else
+      log_message game_state ~color:"#d9b566"
+        (Printf.sprintf "%s clashed with %s (-%d vs -%d Hull)."
+           attacker.name defender.name actual_att_dmg def_damage)
+  end
+
+let move_or_attack_ship game_state (ship : flagship) destination_coord =
+  if (not ship.alive) || ship.actions_left <= 0 || game_state.winner_id <> -1 then false
+  else if distance ship.coord destination_coord <> 1 then false
+  else
+    match get_sector game_state destination_coord with
+    | None -> false
+    | Some destination_sector ->
+      let ox, _ = hex_to_world ship.coord 1.0 in
+      let dx, _ = hex_to_world destination_coord 1.0 in
+      if abs_float (dx -. ox) > 0.05 then ship.facing_left <- dx < ox;
+      (match ship_at_coord game_state destination_coord with
+       | Some target_ship when target_ship.id <> ship.id ->
+         (* Attack costs 1 Action *)
+         ship.actions_left <- ship.actions_left - 1;
+         resolve_ship_combat game_state ship target_ship;
+         if ship.id = 0 then begin
+           recompute_player_visibility game_state;
+           select_hex game_state (Some ship.coord)
+         end;
+         true
+       | _ ->
+         (* Move costs 1 Action + Jump Fuel (or emergency hull burn if dry) *)
+         let jump_cost = ship_jump_fuel_cost ship in
+         if ship.fuel >= jump_cost then ship.fuel <- ship.fuel - jump_cost
+         else if ship.hull > 12 then begin
+           ship.fuel <- 0;
+           ship.hull <- ship.hull - 10;
+           if ship.id = 0 then
+             log_message game_state ~color:"#d96b7c"
+               "OUT OF FUEL! Emergency thrusters burned -10 Hull. Refuel at a Nebula or Star System!"
+         end
+         else false |> ignore;
+         if ship.fuel >= 0 && ship.hull > 0 then begin
+           ship.actions_left <- ship.actions_left - 1;
+           ship.coord <- destination_coord;
+           if destination_sector.has_anomaly then
+             resolve_anomaly game_state ship destination_sector;
+           if ship.id = 0 then begin
+             recompute_player_visibility game_state;
+             select_hex game_state (Some destination_coord)
+           end;
+           true
+         end
+         else false)
+
+let can_unlock_skill (ship : flagship) target_skill =
+  if has_skill ship target_skill then false
+  else
+    let info = skill_info_of_id target_skill in
+    let prereq_ok =
+      match info.prerequisite with
+      | None -> true
+      | Some prereq -> has_skill ship prereq
+    in
+    prereq_ok
+    && ship.cargo.metal >= info.cost_metal
+    && ship.cargo.research >= info.cost_research
+    && ship.cargo.crystals >= info.cost_crystals
+
+let unlock_skill game_state (ship : flagship) target_skill =
+  if not (can_unlock_skill ship target_skill) then false
+  else begin
+    let info = skill_info_of_id target_skill in
+    ship.cargo.metal <- ship.cargo.metal - info.cost_metal;
+    ship.cargo.research <- ship.cargo.research - info.cost_research;
+    ship.cargo.crystals <- ship.cargo.crystals - info.cost_crystals;
+    ship.unlocked_skills <- target_skill :: ship.unlocked_skills;
+    (* Apply immediate passive stat upgrades *)
+    (match target_skill with
+     | IonEfficiency ->
+       ship.max_fuel <- ship.max_fuel + 40;
+       ship.fuel <- min ship.max_fuel (ship.fuel + 25)
+     | DeepScanner ->
+       ship.max_actions <- ship.max_actions + 1;
+       ship.actions_left <- ship.actions_left + 1
+     | ReinforcedPlating ->
+       ship.max_hull <- ship.max_hull + 40;
+       ship.hull <- ship.hull + 40
+     | _ -> ());
+    if ship.id = 0 then begin
+      recompute_player_visibility game_state;
+      recompute_reachable game_state;
+      log_message game_state ~color:"#74c9e8"
+        (Printf.sprintf "Ship evolved: unlocked %s!" info.name)
+    end;
+    true
+  end
+
+let activate_skill game_state (ship : flagship) target_skill =
+  if (not ship.alive) || game_state.winner_id <> -1 then false
+  else if not (has_skill ship target_skill) then false
+  else if skill_cooldown_left ship target_skill > 0 then false
+  else
+    let info = skill_info_of_id target_skill in
+    if not info.is_active then false
+    else begin
+      let did_trigger =
+        match target_skill with
+        | WarpSurge ->
+          ship.warp_surge_active <- true;
+          ship.actions_left <- ship.actions_left + 3;
+          if ship.id = 0 then
+            log_message game_state ~color:"#74c9e8"
+              "WARP SURGE activated! +3 Actions & +2 sensor range this turn.";
+          true
+        | OverclockHarvester ->
+          let did_refuel = refuel_ship game_state ship ~free_action:true ~yield_multiplier:1.5 in
+          let did_harvest = harvest_sector game_state ship ~free_action:true ~yield_multiplier:1.5 in
+          if did_refuel || did_harvest then begin
+            if ship.id = 0 then
+              log_message game_state ~color:"#58c996"
+                "OVERCLOCK BEAM fired! Free boosted Harvest + Refuel.";
+            true
+          end
+          else false
+        | NaniteRepair ->
+          if ship.hull < ship.max_hull then begin
+            let heal = int_of_float (Float.round (float_of_int ship.max_hull *. 0.45)) in
+            ship.hull <- min ship.max_hull (ship.hull + heal);
+            if ship.id = 0 then
+              log_message game_state ~color:"#58c996"
+                (Printf.sprintf "NANITE REPAIR restored +%d Hull (%d/%d)." heal ship.hull ship.max_hull);
+            true
+          end
+          else false
+        | NovaSalvo ->
+          ship.nova_salvo_active <- true;
+          if ship.id = 0 then
+            log_message game_state ~color:"#d9b566"
+              "NOVA SALVO primed! +85% Attack Power on your next strike.";
+          true
+        | _ -> false
+      in
+      if did_trigger then begin
+        ship.cooldowns <-
+          (target_skill, info.cooldown_turns)
+          :: List.remove_assoc target_skill ship.cooldowns;
+        if ship.id = 0 then begin
+          recompute_player_visibility game_state;
+          recompute_reachable game_state
+        end
+      end;
+      did_trigger
+    end
+
+let can_claim_crown game_state (ship : flagship) =
+  ship.alive
+  && ship.actions_left > 0
+  && ship.coord = { q = 0; r = 0 }
+  && game_state.winner_id = -1
+
+let claim_crown game_state (ship : flagship) =
+  if not (can_claim_crown game_state ship) then false
+  else begin
+    ship.actions_left <- ship.actions_left - 1;
+    game_state.winner_id <- ship.id;
+    log_message game_state ~color:"#f0d068"
+      (Printf.sprintf "VICTORY: %s has claimed the Galactic Crown and become SPACE KING!"
+         ship.name);
+    recompute_reachable game_state;
+    true
+  end
+
+let run_ai_ship_turn game_state (ship : flagship) =
+  if ship.alive && ship.is_ai && ship.id > 0 then begin
+    (* Unlock any affordable skill *)
+    List.iter
+      (fun (info : skill_info) ->
+        if can_unlock_skill ship info.id then ignore (unlock_skill game_state ship info.id))
+      all_skills;
+    while ship.actions_left > 0 && ship.alive && game_state.winner_id = -1 do
+      if ship.coord = { q = 0; r = 0 } then ignore (claim_crown game_state ship)
+      else if ship.fuel < 35
+              && refuel_ship game_state ship ~free_action:false ~yield_multiplier:1.0
+      then ()
+      else if ship.cargo.research < 35
+              && harvest_sector game_state ship ~free_action:false ~yield_multiplier:1.0
+      then ()
+      else begin
+        let best_coord = ref ship.coord in
+        let best_score = ref (-1e9) in
+        List.iter
+          (fun candidate ->
+            match get_sector game_state candidate with
+            | None -> ()
+            | Some sec ->
+              let score = ref (float_of_int (game_state.map_radius - distance { q = 0; r = 0 } candidate) *. 2.5) in
+              if ship.fuel < 45 && sec.deposits.fuel > 25 then score := !score +. 6.0;
+              if sec.has_anomaly then score := !score +. 4.0;
+              (match ship_at_coord game_state candidate with
+               | Some other when other.id <> ship.id ->
+                 if ship_effective_power ship > ship_effective_power other *. 1.1 then
+                   score := !score +. 5.0
+                 else score := !score -. 18.0
+               | _ -> ());
+              if !score > !best_score then begin
+                best_score := !score;
+                best_coord := candidate
+              end)
+          (neighbors ship.coord);
+        if !best_coord <> ship.coord then
+          ignore (move_or_attack_ship game_state ship !best_coord)
+        else ship.actions_left <- 0
+      end
+    done
+  end
+
+let end_turn game_state =
+  if game_state.winner_id = -1 then begin
+    List.iter (fun ship -> run_ai_ship_turn game_state ship) game_state.ships;
+    game_state.turn <- game_state.turn + 1;
+    List.iter
+      (fun (ship : flagship) ->
+        if ship.alive then begin
+          ship.actions_left <- ship.max_actions;
+          ship.warp_surge_active <- false;
+          ship.nova_salvo_active <- false;
+          ship.cooldowns <-
+            List.filter_map
+              (fun (skill, turns) -> if turns > 1 then Some (skill, turns - 1) else None)
+              ship.cooldowns
+        end)
+      game_state.ships;
+    recompute_player_visibility game_state;
+    recompute_reachable game_state
+  end

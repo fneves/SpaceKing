@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SpaceKing" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#050811" />
+  <title>SpaceKing</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css?v=11" />
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div id="hud-root">
+    <header id="hud-top"></header>
+    <div id="hud-banner"></div>
+    <aside id="hud-inspector" class="glass hidden"></aside>
+    <div id="hud-modal-backdrop" class="modal-backdrop hidden" data-action="close-modals"></div>
+    <section id="hud-log" class="glass hidden"></section>
+    <section id="hud-guide" class="glass hidden"></section>
+    <section id="hud-skills" class="glass hidden"></section>
+    <section id="hud-overlay" class="hidden"></section>
+    <div id="hud-toast" class="glass hidden"></div>
+    <footer id="hud-dock"></footer>
+  </div>
+
+  <script src="spaceking.js?v=11"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js').catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>
