@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body>
   <canvas id="canvas"></canvas>
@@ -24,6 +24,7 @@
     <header id="hud-top"></header>
     <div id="hud-banner"></div>
     <aside id="hud-inspector" class="glass hidden"></aside>
+    <button id="hud-restore" class="glass hidden" data-action="show-inspector" title="Show HUD" aria-label="Show HUD"></button>
     <div id="hud-modal-backdrop" class="modal-backdrop hidden" data-action="close-modals"></div>
     <section id="hud-log" class="glass hidden"></section>
     <section id="hud-guide" class="glass hidden"></section>
@@ -33,7 +34,7 @@
     <footer id="hud-dock"></footer>
   </div>
 
-  <script src="spaceking.js?v=11"></script>
+  <script src="spaceking.js?v=12"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {

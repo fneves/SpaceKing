@@ -71,6 +71,7 @@ let svg_minus = svg_icon {|<line x1="5" y1="12" x2="19" y2="12"/>|}
 let svg_check_sm = svg_icon ~small:true {|<polyline points="20 6 9 17 4 12"/>|}
 let svg_reset_sm = svg_icon ~small:true {|<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/>|}
 let svg_home_sm = svg_icon ~small:true {|<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>|}
+let svg_panel_sm = svg_icon ~small:true {|<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="14" y1="4" x2="14" y2="20"/>|}
 
 let start_application () =
   let canvas =
@@ -94,6 +95,7 @@ let start_application () =
   let in_start_menu = ref true in
   let dismissed_end_overlay = ref false in
   let selected_map_radius = ref 6 in
+  let last_selected_coord : coord option ref = ref None in
   let hovered_hex : coord option ref = ref None in
   let viewport_width = ref 390.0 in
   let viewport_height = ref 844.0 in
@@ -233,17 +235,17 @@ let start_application () =
                <span class="turn-tag">T%d</span>
                %s
                <span class="sep"></span>
-               <span class="stat" title="Fuel Tank (jump costs %d)"><i class="dot dot-f"></i><small>FUEL</small> <b>%d</b><small>/%d</small></span>
-               <span class="stat" title="Hull Integrity"><i class="dot dot-h"></i><small>HULL</small> <b>%d</b><small>/%d</small></span>
+               <span class="stat" title="Fuel — pays for jumps (currently %d Fuel per jump). Refuel at green Fuel deposits."><i class="dot dot-f"></i><small>FUEL</small> <b>%d</b><small>/%d</small></span>
+               <span class="stat" title="Hull — flagship integrity. Repair with Nanite Repair."><i class="dot dot-h"></i><small>HULL</small> <b>%d</b><small>/%d</small></span>
                <span class="sep"></span>
-               <span class="stat" title="Metal"><i class="dot dot-m"></i><small>M</small> <b>%d</b></span>
-               <span class="stat" title="Research"><i class="dot dot-r"></i><small>R</small> <b>%d</b></span>
-               <span class="stat" title="Core Crystals"><i class="dot dot-c"></i><small>C</small> <b>%d</b></span>
+               <span class="stat" title="Metal — spend in the Evolution Tree (⚡) to upgrade your flagship."><i class="dot dot-m"></i><small>M</small> <b>%d</b></span>
+               <span class="stat" title="Research — spend in the Evolution Tree (⚡) to unlock skills."><i class="dot dot-r"></i><small>R</small> <b>%d</b></span>
+               <span class="stat" title="Core Crystals — rare; needed for top-tier evolutions near the Galactic Core."><i class="dot dot-c"></i><small>C</small> <b>%d</b></span>
              </div>
              <div class="top-icons">
-               <button class="icon-pill glass %s %s" data-action="toggle-skills" title="Ship Evolution & Skills">%s</button>
+               <button class="icon-pill glass %s %s" data-action="toggle-skills" title="%s">%s</button>
                <button class="icon-pill glass %s" data-action="toggle-log" title="Ship Log">%s</button>
-               <button class="icon-pill glass %s" data-action="toggle-guide" title="Guide">%s</button>
+               <button class="icon-pill glass %s" data-action="toggle-guide" title="Guide — resources, harvesting &amp; controls">%s</button>
                <button class="icon-pill glass %s" data-action="toggle-options" title="Options">%s</button>
              </div>
              %s|}
@@ -257,6 +259,9 @@ let start_application () =
            player.cargo.crystals
            (if !show_skills_modal then "active" else "")
            (if can_afford_any_skill then "can-evolve" else "")
+           (if can_afford_any_skill then
+              "Ship Evolution — an upgrade is available! Spend harvested M/R/C."
+            else "Ship Evolution & Skills — spend harvested M/R/C to upgrade.")
            svg_bolt
            (if !show_tactical_log then "active" else "")
            svg_log
@@ -319,7 +324,7 @@ let start_application () =
                    </div>
                    <div class="menu-kicker">IMPERIAL DEEP-SPACE EXPEDITION</div>
                    <h1 class="menu-title">SPACEKING</h1>
-                   <p class="menu-sub">Command one evolving Flagship across a finite galaxy. Scavenge fuel and ore, unlock active ship skills, and seize the Galactic Crown.</p>
+                   <p class="menu-sub">Command one evolving Flagship across a finite galaxy. Harvest Fuel, Metal &amp; Research to fuel jumps and evolve your ship, then seize the Galactic Crown.</p>
                    <div class="size-row">
                      %s%s%s
                    </div>
@@ -399,6 +404,7 @@ let start_application () =
        inspector_element##.classList##add (Js.string "hidden");
        inspector_element##.innerHTML := Js.string ""
      | Some selected_coord ->
+       last_selected_coord := Some selected_coord;
        (match get_sector game_state selected_coord with
         | None ->
           inspector_element##.classList##add (Js.string "hidden");
@@ -417,7 +423,7 @@ let start_application () =
                      <div class="card-title">%s <span class="coords">%d,%d</span></div>
                      <div class="card-sub">%s</div>
                    </div>
-                   <button class="close-x" data-action="close-inspector" aria-label="Close">%s</button>
+                   <button class="close-x" data-action="close-inspector" title="Hide sector panel — restore with Show HUD" aria-label="Hide sector panel">%s</button>
                  </div>|}
                (sector_type_name sector.sector_type) selected_coord.q selected_coord.r
                (if effective_visibility = Unexplored then "Unexplored space"
@@ -563,12 +569,46 @@ let start_application () =
                          (String.concat " " parts))
                   end;
                   Buffer.add_string html_buffer {|</div>|}
-                end
+                end;
+                let action_hint =
+                  match can_harvest, show_refuel_button with
+                  | true, true ->
+                    "Refuel tops up Fuel for jumps · Harvest banks M/R/C to evolve your ship (finite deposits)."
+                  | true, false ->
+                    "Harvest banks M/R/C to evolve your ship in the Evolution Tree (⚡) · deposits are finite."
+                  | false, true ->
+                    "Refuel tops up Fuel for jumps · Fuel deposits are finite."
+                  | false, false -> ""
+                in
+                if action_hint <> "" then
+                  Buffer.add_string html_buffer
+                    (Printf.sprintf {|<div class="action-hint">%s</div>|} action_hint)
               end
             end
           end;
 
           inspector_element##.innerHTML := Js.string (Buffer.contents html_buffer)));
+
+    (* 3b. Persistent restore pill when the sector HUD is hidden *)
+    let restore_element = require_element "hud-restore" in
+    let show_restore =
+      (not !in_start_menu)
+      && game_state.selected_hex = None
+      && not (is_any_modal_open ())
+      && not (is_game_over && not !dismissed_end_overlay)
+    in
+    if show_restore then begin
+      restore_element##.classList##remove (Js.string "hidden");
+      restore_element##.innerHTML :=
+        Js.string
+          (Printf.sprintf
+             {|<span class="restore-ic">%s</span><span>Show HUD</span>|}
+             svg_panel_sm)
+    end
+    else begin
+      restore_element##.classList##add (Js.string "hidden");
+      restore_element##.innerHTML := Js.string ""
+    end;
 
     (* 4. Ship Log Drawer *)
     let log_drawer_element = require_element "hud-log" in
@@ -603,12 +643,13 @@ let start_application () =
           (Printf.sprintf
              {|<div class="log-head"><span>SpaceKing Guide</span><button class="icon-btn" data-action="toggle-guide" aria-label="Close">%s</button></div>
                <div class="guide-body">
-                 <div class="guide-card"><b>Your Flagship</b>You command a single evolving starship with <b>3 Actions (AP)</b> per turn. Every <b>Move</b>, <b>Refuel</b>, <b>Harvest</b>, or <b>Attack</b> costs 1 AP. Moving also burns Fuel — siphon Nebulae & Star Systems to stay fueled!</div>
-                 <div class="guide-card"><b>Skills & Evolution (%s)</b>Spend harvested Metal, Research & Crystals in the Skill Tree to evolve your hull and unlock <b>Active Skills</b> (Warp Surge for 3x exploration, Overclock Beam, Nanite Repair, Nova Salvo) that trigger for 0 AP on a cooldown.</div>
+                 <div class="guide-card"><b>Your Flagship</b>You command a single evolving starship with <b>3 Actions (AP)</b> per turn. Every <b>Move</b>, <b>Refuel</b>, <b>Harvest</b>, or <b>Attack</b> costs 1 AP.</div>
+                 <div class="guide-card"><b>Fuel &amp; Jumps</b><b>Fuel</b> is spent every time you jump. Stand on a sector with a green <b>Fuel</b> deposit and <b>Refuel</b> (1 AP) before your tank runs dry.</div>
+                 <div class="guide-card"><b>Resources &amp; Harvesting</b><b>Metal (M)</b>, <b>Research (R)</b> and rare <b>Core Crystals (C)</b> are spent in the <b>Evolution Tree (⚡)</b> to upgrade your hull and unlock skills. Stand on a resource sector and <b>Harvest</b> (1 AP) to bank them. Deposits are <b>finite and never refill</b> — expand toward the rich Galactic Core!</div>
+                 <div class="guide-card"><b>Skills &amp; Evolution (⚡)</b>Spend harvested Metal, Research &amp; Crystals in the Skill Tree to evolve your hull and unlock <b>Active Skills</b> (Warp Surge for 3x exploration, Overclock Beam, Nanite Repair, Nova Salvo) that trigger for 0 AP on a cooldown.</div>
                  <div class="guide-card"><b>How to Win</b>Evolve your ship, defeat the <b>Throne Guardian</b> at the Galactic Core <b>(0,0)</b>, and tap <b>Claim Galactic Crown</b>!</div>
                </div>|}
-             svg_close
-             svg_bolt_sm)
+             svg_close)
     end
     else begin
       guide_element##.classList##add (Js.string "hidden");
@@ -859,6 +900,7 @@ let start_application () =
         Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ()) ();
       in_start_menu := false;
       dismissed_end_overlay := false;
+      last_selected_coord := None;
       show_options_menu := false;
       show_skills_modal := false;
       show_guide := false;
@@ -891,12 +933,21 @@ let start_application () =
         Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ()) ();
       in_start_menu := false;
       dismissed_end_overlay := false;
+      last_selected_coord := None;
       show_options_menu := false;
       show_skills_modal := false;
       center_camera_on ~instant:true (player_ship !game_state_ref).coord;
       refresh_all ()
     | "close-inspector" ->
       select_hex game_state None;
+      refresh_all ()
+    | "show-inspector" ->
+      let target_coord =
+        match !last_selected_coord with
+        | Some coord when get_sector game_state coord <> None -> coord
+        | _ -> player.coord
+      in
+      select_hex game_state (Some target_coord);
       refresh_all ()
     | "center-ship" ->
       center_camera_on player.coord;
