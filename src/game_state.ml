@@ -127,6 +127,8 @@ type battle_event =
   ; attacker_damage_taken : int
   ; defender_damage_taken : int
   ; attacker_won : bool
+  ; attacker_destroyed : bool
+  ; defender_destroyed : bool
   }
 
 type floating_callout_event =
@@ -867,6 +869,8 @@ let resolve_ship_combat game_state (attacker : flagship) (defender : flagship) =
     ; attacker_damage_taken = actual_att_dmg
     ; defender_damage_taken = def_damage
     ; attacker_won
+    ; attacker_destroyed
+    ; defender_destroyed
     }
   in
   game_state.pending_battles <- event :: game_state.pending_battles;

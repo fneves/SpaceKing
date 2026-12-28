@@ -73,6 +73,8 @@ let svg_reset_sm = svg_icon ~small:true {|<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><
 let svg_home_sm = svg_icon ~small:true {|<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>|}
 let svg_panel_sm = svg_icon ~small:true {|<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="14" y1="4" x2="14" y2="20"/>|}
 let svg_keyboard_sm = svg_icon ~small:true {|<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>|}
+let svg_sound_on = svg_icon {|<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>|}
+let svg_sound_off = svg_icon {|<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>|}
 
 let start_application () =
   let canvas =
@@ -99,6 +101,7 @@ let start_application () =
   let active_tree_tab = ref Propulsion in
   let in_start_menu = ref true in
   let dismissed_end_overlay = ref false in
+  let game_over_announced = ref false in
   let selected_map_radius = ref 6 in
   let last_selected_coord : coord option ref = ref None in
   let hovered_hex : coord option ref = ref None in
@@ -165,6 +168,13 @@ let start_application () =
               | None -> false)
         in
         if is_visible_battle then begin
+          Audio.sfx_laser ();
+          let player_lost =
+            (battle.attacker_id = 0 && battle.attacker_destroyed)
+            || (battle.defender_id = 0 && battle.defender_destroyed)
+          in
+          if (battle.attacker_destroyed || battle.defender_destroyed) && not player_lost then
+            Audio.sfx_explosion ~delay:0.26 ();
           animations.active_battles <-
             { battle; start_time = !latest_time_seconds; duration = 2.7 }
             :: animations.active_battles;
@@ -195,6 +205,17 @@ let start_application () =
           :: animations.active_siphons)
       (List.rev game_state.pending_siphons);
     game_state.pending_siphons <- []
+  in
+
+  let check_game_over_sound () =
+    let game_state = !game_state_ref in
+    let player = player_ship game_state in
+    let is_over = (not player.alive) || game_state.winner_id <> -1 in
+    if is_over && not !game_over_announced then begin
+      game_over_announced := true;
+      if game_state.winner_id = 0 then Audio.sfx_victory ()
+      else Audio.sfx_defeat ()
+    end
   in
 
   let is_any_modal_open () =
@@ -252,6 +273,7 @@ let start_application () =
                <button class="icon-pill glass %s %s" data-action="toggle-skills" title="%s">%s</button>
                <button class="icon-pill glass %s" data-action="toggle-log" title="Ship Log">%s</button>
                <button class="icon-pill glass %s" data-action="toggle-guide" title="Guide — resources, harvesting &amp; controls">%s</button>
+               <button class="icon-pill glass %s" data-action="toggle-audio" title="%s" aria-label="Toggle music">%s</button>
                <button class="icon-pill glass %s" data-action="toggle-options" title="Options">%s</button>
              </div>
              %s|}
@@ -275,6 +297,9 @@ let start_application () =
            svg_log
            (if !show_guide then "active" else "")
            svg_help
+           (if Audio.is_enabled () then "active" else "")
+           (if Audio.is_enabled () then "Sound: ON — click to mute music & SFX" else "Sound: OFF — click to unmute music & SFX")
+           (if Audio.is_enabled () then svg_sound_on else svg_sound_off)
            (if !show_options_menu then "active" else "")
            svg_more
            (if !show_options_menu then
@@ -937,21 +962,33 @@ let start_application () =
     let player = player_ship game_state in
     let refresh_all () =
       render_hud ();
-      render_frame ()
+      render_frame ();
+      check_game_over_sound ()
     in
     match action_name with
     | "end-turn" ->
+      let had_coronation = game_state.coronation <> None in
       end_turn game_state;
       drain_pending_battles ();
       drain_pending_callouts ();
+      if (not had_coronation) && game_state.coronation <> None then
+        Audio.sfx_coronation_start ()
+      else if game_state.winner_id = -1 && game_state.coronation <> None then
+        Audio.sfx_coronation_tick ();
       refresh_all ()
     | "refuel" ->
-      ignore (refuel_ship game_state player ~free_action:false ~yield_multiplier:1.0);
+      let did_refuel =
+        refuel_ship game_state player ~free_action:false ~yield_multiplier:1.0
+      in
+      if did_refuel then Audio.sfx_refuel ();
       drain_pending_siphons ();
       drain_pending_callouts ();
       refresh_all ()
     | "harvest" ->
-      ignore (harvest_sector game_state player ~free_action:false ~yield_multiplier:1.0);
+      let did_harvest =
+        harvest_sector game_state player ~free_action:false ~yield_multiplier:1.0
+      in
+      if did_harvest then Audio.sfx_harvest ();
       drain_pending_siphons ();
       drain_pending_callouts ();
       refresh_all ()
@@ -972,7 +1009,8 @@ let start_application () =
       active_tree_tab := Armament;
       refresh_all ()
     | "claim-crown" ->
-      ignore (claim_crown game_state player);
+      let did_claim = claim_crown game_state player in
+      if did_claim then Audio.sfx_coronation_start ();
       refresh_all ()
     | "toggle-fog" ->
       game_state.reveal_all_fog <- not game_state.reveal_all_fog;
@@ -998,12 +1036,18 @@ let start_application () =
       show_options_menu := not !show_options_menu;
       if !show_options_menu then (show_tactical_log := false; show_guide := false; show_hotkeys := false; show_skills_modal := false);
       refresh_all ()
+    | "toggle-audio" ->
+      ignore (Audio.toggle ());
+      refresh_all ()
     | "start-game" ->
+      Audio.start ();
+      Audio.sfx_start ();
       game_state_ref :=
         Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ())
           ~difficulty:!selected_difficulty ();
       in_start_menu := false;
       dismissed_end_overlay := false;
+      game_over_announced := false;
       last_selected_coord := None;
       show_options_menu := false;
       show_skills_modal := false;
@@ -1044,11 +1088,14 @@ let start_application () =
       dismissed_end_overlay := false;
       refresh_all ()
     | "new-map" ->
+      Audio.start ();
+      Audio.sfx_start ();
       game_state_ref :=
         Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ())
           ~difficulty:!selected_difficulty ();
       in_start_menu := false;
       dismissed_end_overlay := false;
+      game_over_announced := false;
       last_selected_coord := None;
       show_options_menu := false;
       show_skills_modal := false;
@@ -1080,14 +1127,25 @@ let start_application () =
       if String.length other > 7 && String.sub other 0 7 = "unlock-" then begin
         let code = String.sub other 7 (String.length other - 7) in
         match skill_of_code code with
-        | Some skill -> ignore (unlock_skill game_state player skill); refresh_all ()
+        | Some skill ->
+          let did_unlock = unlock_skill game_state player skill in
+          if did_unlock then Audio.sfx_evolve ();
+          refresh_all ()
         | None -> ()
       end
       else if String.length other > 4 && String.sub other 0 4 = "use-" then begin
         let code = String.sub other 4 (String.length other - 4) in
         match skill_of_code code with
         | Some skill ->
-          ignore (activate_skill game_state player skill);
+          let did_activate = activate_skill game_state player skill in
+          if did_activate then begin
+            match skill with
+            | WarpSurge -> Audio.sfx_warp ()
+            | OverclockHarvester -> Audio.sfx_overclock ()
+            | NaniteRepair -> Audio.sfx_repair ()
+            | NovaSalvo -> Audio.sfx_nova ()
+            | _ -> ()
+          end;
           drain_pending_siphons ();
           drain_pending_callouts ();
           refresh_all ()
@@ -1146,11 +1204,20 @@ let start_application () =
              | Some other when other.id <> 0 -> true
              | _ -> false
            in
+           let had_anomaly =
+             match get_sector game_state tapped_coord with
+             | Some sector -> sector.has_anomaly
+             | None -> false
+           in
            let did_act = move_or_attack_ship game_state player tapped_coord in
            if did_act then begin
              drain_pending_battles ();
              drain_pending_siphons ();
              drain_pending_callouts ();
+             if not had_enemy && player.coord = tapped_coord then begin
+               Audio.sfx_move ();
+               if had_anomaly then Audio.sfx_anomaly ()
+             end;
              if not had_enemy then
                animations.active_flights <-
                  { origin_coord
@@ -1170,7 +1237,8 @@ let start_application () =
          else select_hex game_state (Some tapped_coord)
        | None -> select_hex game_state None);
       render_hud ();
-      render_frame ()
+      render_frame ();
+      check_game_over_sound ()
     end
   in
 
@@ -1443,6 +1511,7 @@ let start_application () =
       camera.target_y <- my
     end;
     render_frame ();
+    Audio.update ();
     ignore (window##requestAnimationFrame (Js.wrap_callback animation_loop))
   in
   ignore (window##requestAnimationFrame (Js.wrap_callback animation_loop))
