@@ -39,6 +39,12 @@ let skill_action_code = function
   | ReinforcedPlating -> "plating"
   | NovaSalvo -> "nova"
   | CoreRailgun -> "railgun"
+  | Slipstream -> "slipstream"
+  | ReactorTuning -> "reactor"
+  | CapacitorSurge -> "capacitor"
+  | AuxiliaryCore -> "auxcore"
+  | OverchargeBarrage -> "barrage"
+  | OverchargedCapacitors -> "overcap"
 
 let skill_of_code = function
   | "ion" -> Some IonEfficiency
@@ -50,6 +56,12 @@ let skill_of_code = function
   | "plating" -> Some ReinforcedPlating
   | "nova" -> Some NovaSalvo
   | "railgun" -> Some CoreRailgun
+  | "slipstream" -> Some Slipstream
+  | "reactor" -> Some ReactorTuning
+  | "capacitor" -> Some CapacitorSurge
+  | "auxcore" -> Some AuxiliaryCore
+  | "barrage" -> Some OverchargeBarrage
+  | "overcap" -> Some OverchargedCapacitors
   | _ -> None
 
 let svg_icon ?(small = false) path_markup =
@@ -83,6 +95,7 @@ let start_application () =
     | None -> failwith "Element #canvas is not a canvas"
   in
   let context = canvas##getContext Dom_html._2d_ in
+  let hud_root_element = require_element "hud-root" in
 
   let selected_difficulty = ref Difficulty.Captain in
   let game_state_ref =
@@ -98,10 +111,19 @@ let start_application () =
   let show_skills_modal = ref false in
   let show_hotkeys = ref false in
   let show_options_menu = ref false in
+  let respec_armed = ref false in
   let active_tree_tab = ref Propulsion in
   let in_start_menu = ref true in
   let dismissed_end_overlay = ref false in
   let game_over_announced = ref false in
+  let battle_ref : Battle.t option ref = ref None in
+  let battle_fx = ref (Battle_renderer.create_fx ()) in
+  let battle_from_ai_turn = ref false in
+  let battle_outcome_handled = ref false in
+  let battle_last_time = ref 0.0 in
+  let charge_mouse_holding = ref false in
+  let charge_touch_holding = ref false in
+  let end_turn_had_coronation = ref false in
   let selected_map_radius = ref 6 in
   let last_selected_coord : coord option ref = ref None in
   let hovered_hex : coord option ref = ref None in
@@ -144,15 +166,25 @@ let start_application () =
   in
 
   let render_frame () =
-    render_map
-      context
-      !game_state_ref
-      camera
-      animations
-      ~hovered_hex:!hovered_hex
-      ~elapsed_seconds:!latest_time_seconds
-      ~viewport_width:!viewport_width
-      ~viewport_height:!viewport_height
+    match !battle_ref with
+    | Some battle ->
+      Battle_renderer.render
+        context
+        battle
+        !battle_fx
+        ~viewport_width:!viewport_width
+        ~viewport_height:!viewport_height
+        ~elapsed_seconds:!latest_time_seconds
+    | None ->
+      render_map
+        context
+        !game_state_ref
+        camera
+        animations
+        ~hovered_hex:!hovered_hex
+        ~elapsed_seconds:!latest_time_seconds
+        ~viewport_width:!viewport_width
+        ~viewport_height:!viewport_height
   in
 
   let drain_pending_battles () =
@@ -216,6 +248,45 @@ let start_application () =
       if game_state.winner_id = 0 then Audio.sfx_victory ()
       else Audio.sfx_defeat ()
     end
+  in
+
+  let start_battle ~player_ship:pship ~enemy_ship:eship ~player_is_attacker ~from_ai_turn =
+    let seed =
+      (current_time_seed () lxor (pship.id * 7919 + eship.id * 104729)) land 0x3fffffff
+    in
+    let battle =
+      Battle.create ~player_ship:pship ~enemy_ship:eship ~player_is_attacker ~seed
+    in
+    battle_ref := Some battle;
+    battle_fx := Battle_renderer.create_fx ();
+    battle_from_ai_turn := from_ai_turn;
+    battle_outcome_handled := false;
+    battle_last_time := !latest_time_seconds;
+    hud_root_element##.classList##add (Js.string "hidden")
+  in
+
+  let after_ai_phase_finished had_coronation =
+    let game_state = !game_state_ref in
+    if (not had_coronation) && game_state.coronation <> None then
+      Audio.sfx_coronation_start ()
+    else if game_state.winner_id = -1 && game_state.coronation <> None then
+      Audio.sfx_coronation_tick ()
+  in
+
+  let start_pending_ai_battle () =
+    let gs = !game_state_ref in
+    match gs.pending_battle with
+    | Some req ->
+      (match List.find_opt (fun (s : flagship) -> s.id = req.battle_attacker_id) gs.ships with
+       | Some attacker ->
+         let defender = player_ship gs in
+         start_battle
+           ~player_ship:defender
+           ~enemy_ship:attacker
+           ~player_is_attacker:false
+           ~from_ai_turn:true
+       | None -> gs.pending_battle <- None)
+    | None -> ()
   in
 
   let is_any_modal_open () =
@@ -738,7 +809,8 @@ let start_application () =
                  <div class="guide-card"><b>Your Flagship</b>You command a single evolving starship with <b>3 Actions (AP)</b> per turn. Every <b>Move</b>, <b>Refuel</b>, <b>Harvest</b>, or <b>Attack</b> costs 1 AP. Press <b>H</b> or open <b>Options → Hotkeys</b> for controls.</div>
                  <div class="guide-card"><b>Fuel &amp; Jumps</b><b>Fuel</b> is spent every time you jump. Stand on a sector with a green <b>Fuel</b> deposit and <b>Refuel</b> (1 AP) before your tank runs dry.</div>
                  <div class="guide-card"><b>Resources &amp; Harvesting</b><b>Metal (M)</b>, <b>Research (R)</b> and rare <b>Core Crystals (C)</b> are spent in the <b>Evolution Tree (⚡)</b> to upgrade your hull and unlock skills. Stand on a resource sector and <b>Harvest</b> (1 AP) to bank them. Deposits are <b>finite and never refill</b> — expand toward the rich Galactic Core!</div>
-                 <div class="guide-card"><b>Skills &amp; Evolution (⚡)</b>Spend harvested Metal, Research &amp; Crystals in the Skill Tree to evolve your hull and unlock <b>Active Skills</b> (Warp Surge for 3x exploration, Overclock Beam, Nanite Repair, Nova Salvo) that trigger for 0 AP on a cooldown.</div>
+                 <div class="guide-card"><b>Skills &amp; Evolution (⚡)</b>Spend harvested Metal, Research &amp; Crystals on a 15-node tree: map/battle passives, energy tank/regen upgrades, and 7 battle actives. You may unlock only <b>9 of 15 nodes</b> — specialize! Equip up to 5 actives; Respec (30M + 20R) refunds all spent resources so you can rebuild.</div>
+                 <div class="guide-card"><b>Real-Time Ship Combat</b>Attacking a rival flagship or the Throne Guardian opens a duel. There is <b>no auto-fire</b>: press <b>F</b> for Light Shot, hold <b>G</b> to charge a shield-breaking Charge Shot, and manage <b>Energy</b> (recharges after a short delay). Use <b>Shield</b> (1), <b>Evade</b> (2), <b>Interrupt</b> (3) against telegraphed casts — perfect Evade timing refunds energy and crits your next shot.</div>
                  <div class="guide-card"><b>Difficulty</b><b>Cadet</b>: forgiving rivals, richer deposits and a shorter Coronation. <b>Captain</b>: balanced race. <b>Admiral</b>: 4 rivals, smarter AI, scarcer deposits, tougher Core and a longer Coronation.</div>
                  <div class="guide-card"><b>How to Win</b>Defeat the <b>Throne Guardian</b> at the Galactic Core <b>(0,0)</b>, tap <b>Begin Coronation</b>, then hold the Throne for the full countdown while rival empires rush to stop you!</div>
                </div>|}
@@ -762,6 +834,9 @@ let start_application () =
                  <div class="hotkey-list">
                    <div class="hotkey-row"><span class="hotkey-keys"><kbd>Space</kbd><kbd>Enter</kbd></span><span>End turn</span></div>
                    <div class="hotkey-row"><span class="hotkey-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span class="hotkey-or">/</span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span>Pan map</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>F</kbd></span><span>Battle: Light Shot</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>G</kbd></span><span>Battle: hold to Charge Shot, release to fire</span></div>
+                   <div class="hotkey-row"><span class="hotkey-keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span class="hotkey-or">–</span><kbd>8</kbd></span><span>Battle skills (Shield, Evade, Interrupt, equipped actives)</span></div>
                    <div class="hotkey-row"><span class="hotkey-keys"><kbd>H</kbd></span><span>Show / hide this hotkey menu</span></div>
                    <div class="hotkey-row"><span class="hotkey-keys"><kbd>Esc</kbd></span><span>Close dialogs / hide sector HUD</span></div>
                  </div>
@@ -799,6 +874,10 @@ let start_application () =
         if !active_tree_tab = target_branch then "active" else ""
       in
       let sb = Buffer.create 4096 in
+      let max_energy, energy_regen, energy_delay = Battle.energy_profile_for_ship player in
+      let equipped_count = List.length player.equipped_actives in
+      let nodes_used = List.length player.unlocked_skills in
+      let at_capacity = nodes_used >= max_skill_nodes in
       Buffer.add_string sb
         (Printf.sprintf
            {|<div class="log-head">
@@ -809,6 +888,10 @@ let start_application () =
                <button class="tree-tab %s" data-action="tree-tab-propulsion">Propulsion</button>
                <button class="tree-tab %s" data-action="tree-tab-systems">Systems</button>
                <button class="tree-tab %s" data-action="tree-tab-armament">Armament</button>
+             </div>
+             <div class="respec-bar">
+               <span class="respec-info">Nodes %d/%d · Energy %.0f max · %.1f/s · %.2fs delay · Actives %d/5</span>
+               <button class="respec-btn %s" data-action="%s"%s>%s</button>
              </div>
              <div class="tree-scroll">
                <div class="tree-canvas">
@@ -841,6 +924,13 @@ let start_application () =
            (tab_btn_class Propulsion)
            (tab_btn_class Systems)
            (tab_btn_class Armament)
+           nodes_used max_skill_nodes
+           max_energy energy_regen energy_delay equipped_count
+           (if !respec_armed then "armed" else "")
+           (if !respec_armed then "confirm-respec" else "arm-respec")
+           (if player.unlocked_skills = [] then " disabled" else "")
+           (if !respec_armed then "Confirm Respec — refund all, fee 30M + 20R"
+            else "Respec Tree · 30M + 20R")
            current_sprite current_chassis_title
            (ship_effective_power player) player.max_hull player.max_fuel player.max_actions
            (if current_tier >= 1 then "reached" else "")
@@ -882,7 +972,7 @@ let start_application () =
             in
             let tag_html =
               if info.is_active then
-                Printf.sprintf {|<span class="skill-tag active-tag">Active · CD %d</span>|} info.cooldown_turns
+                Printf.sprintf {|<span class="skill-tag active-tag">Battle · CD %ds</span>|} info.cooldown_turns
               else {|<span class="skill-tag">Passive</span>|}
             in
             let cost_str =
@@ -891,11 +981,32 @@ let start_application () =
               else Printf.sprintf "%dM · %dR" info.cost_metal info.cost_research
             in
             let foot_right =
-              if unlocked then Printf.sprintf {|<span class="skill-done">%s Evolved</span>|} svg_check_sm
+              if unlocked && info.is_active then begin
+                let equipped = List.mem info.id player.equipped_actives in
+                let full =
+                  List.length player.equipped_actives >= 5 && not equipped
+                in
+                Printf.sprintf
+                  {|<button class="equip-btn %s" data-action="toggle-equip-%s"%s>%s</button>|}
+                  (if equipped then "equipped" else "")
+                  (skill_action_code info.id)
+                  (if full then " disabled" else "")
+                  (if equipped then "Equipped" else if full then "Reserve Full" else "Equip")
+              end
+              else if unlocked then
+                Printf.sprintf {|<span class="skill-done">%s Evolved</span>|} svg_check_sm
               else if available then
                 Printf.sprintf {|<button class="evolve-btn" data-action="unlock-%s">Evolve</button>|}
                   (skill_action_code info.id)
-              else {|<span class="skill-cost">Locked</span>|}
+              else
+                let prereq_met =
+                  match info.prerequisite with
+                  | None -> true
+                  | Some req -> has_skill player req
+                in
+                if prereq_met && at_capacity then
+                  {|<span class="skill-cost">Capacity Full</span>|}
+                else {|<span class="skill-cost">Locked</span>|}
             in
             Buffer.add_string sb
               (Printf.sprintf
@@ -924,21 +1035,7 @@ let start_application () =
     let toast_element = require_element "hud-toast" in
     toast_element##.classList##add (Js.string "hidden");
 
-    let active_skills_buf = Buffer.create 256 in
-    List.iter
-      (fun (info : skill_info) ->
-        if info.is_active && has_skill player info.id then begin
-          let cd = skill_cooldown_left player info.id in
-          if cd > 0 then
-            Buffer.add_string active_skills_buf
-              (Printf.sprintf {|<button class="active-skill-btn cooling" disabled>%s (CD %d)</button>|}
-                 info.name cd)
-          else
-            Buffer.add_string active_skills_buf
-              (Printf.sprintf {|<button class="active-skill-btn" data-action="use-%s">%s %s</button>|}
-                 (skill_action_code info.id) svg_bolt_sm info.name)
-        end)
-      all_skills;
+    let active_skills_buf = Buffer.create 1 in
 
     let dock_element = require_element "hud-dock" in
     dock_element##.innerHTML :=
@@ -968,14 +1065,16 @@ let start_application () =
     match action_name with
     | "end-turn" ->
       let had_coronation = game_state.coronation <> None in
-      end_turn game_state;
+      end_turn_had_coronation := had_coronation;
+      let finished = Game_state.begin_end_turn ~interactive:true game_state in
       drain_pending_battles ();
       drain_pending_callouts ();
-      if (not had_coronation) && game_state.coronation <> None then
-        Audio.sfx_coronation_start ()
-      else if game_state.winner_id = -1 && game_state.coronation <> None then
-        Audio.sfx_coronation_tick ();
-      refresh_all ()
+      if finished then begin
+        after_ai_phase_finished had_coronation;
+        refresh_all ()
+      end
+      else
+        start_pending_ai_battle ()
     | "refuel" ->
       let did_refuel =
         refuel_ship game_state player ~free_action:false ~yield_multiplier:1.0
@@ -998,6 +1097,7 @@ let start_application () =
       show_hotkeys := false;
       show_tactical_log := false;
       show_options_menu := false;
+      respec_armed := false;
       refresh_all ()
     | "tree-tab-propulsion" ->
       active_tree_tab := Propulsion;
@@ -1030,7 +1130,15 @@ let start_application () =
       refresh_all ()
     | "toggle-skills" ->
       show_skills_modal := not !show_skills_modal;
+      if not !show_skills_modal then respec_armed := false;
       if !show_skills_modal then (show_tactical_log := false; show_guide := false; show_hotkeys := false; show_options_menu := false);
+      refresh_all ()
+    | "arm-respec" ->
+      respec_armed := true;
+      refresh_all ()
+    | "confirm-respec" ->
+      respec_armed := false;
+      if respec_skills game_state player then Audio.sfx_evolve ();
       refresh_all ()
     | "toggle-options" ->
       show_options_menu := not !show_options_menu;
@@ -1042,6 +1150,7 @@ let start_application () =
     | "start-game" ->
       Audio.start ();
       Audio.sfx_start ();
+      respec_armed := false;
       game_state_ref :=
         Game_state.create ~radius:!selected_map_radius ~seed:(current_time_seed ())
           ~difficulty:!selected_difficulty ();
@@ -1124,7 +1233,15 @@ let start_application () =
       camera.target_zoom <- clamp_float (camera.target_zoom *. 0.82) 0.10 1.40;
       render_frame ()
     | other ->
-      if String.length other > 7 && String.sub other 0 7 = "unlock-" then begin
+      if String.length other > 13 && String.sub other 0 13 = "toggle-equip-" then begin
+        let code = String.sub other 13 (String.length other - 13) in
+        match skill_of_code code with
+        | Some skill ->
+          ignore (toggle_equip_active player skill);
+          refresh_all ()
+        | None -> ()
+      end
+      else if String.length other > 7 && String.sub other 0 7 = "unlock-" then begin
         let code = String.sub other 7 (String.length other - 7) in
         match skill_of_code code with
         | Some skill ->
@@ -1150,6 +1267,87 @@ let start_application () =
           drain_pending_callouts ();
           refresh_all ()
         | None -> ()
+      end
+  in
+
+  let handle_battle_sfx (ev : Battle.event) =
+    match ev with
+    | Battle.TurretShot (_, ratio) ->
+      if ratio > 0.0 then Audio.sfx_charge_shot ()
+      else Audio.sfx_auto ~enemy:false ()
+    | Battle.ChargeFizzled _ -> Audio.sfx_fizzle ()
+    | Battle.AbilityUsed (_, name) ->
+      (match name with
+       | "Shield" -> Audio.sfx_shield ()
+       | "Warp Surge" -> Audio.sfx_warp ()
+       | "Overclock" -> Audio.sfx_overclock ()
+       | "Nanite Repair" -> Audio.sfx_repair ()
+       | "Nova Salvo" -> Audio.sfx_nova ()
+       | "Slipstream" -> Audio.sfx_slipstream ()
+       | "Capacitor Surge" -> Audio.sfx_energy_restore ()
+       | "Overcharge" -> Audio.sfx_overclock ()
+       | _ -> ())
+    | Battle.CastStarted (Battle.Enemy, name, _) ->
+      if name <> "Light Shot" then Audio.sfx_cast_warn ()
+    | Battle.CastInterrupted _ -> Audio.sfx_interrupt ()
+    | Battle.DamageDealt (_, _, crit) -> Audio.sfx_hit ~crit ()
+    | Battle.EvadeTriggered _ -> Audio.sfx_evade ()
+    | Battle.PerfectEvade _ -> Audio.sfx_perfect_evade ()
+    | Battle.PhaseChanged _ -> Audio.sfx_coronation_start ()
+    | Battle.ShipDestroyed Battle.Enemy ->
+      Audio.sfx_explosion ~delay:0.05 ();
+      Audio.sfx_battle_win ()
+    | Battle.ShipDestroyed Battle.Player ->
+      Audio.sfx_defeat ();
+      game_over_announced := true
+    | Battle.CastStarted _ | Battle.ShieldBlocked _
+    | Battle.HealDone _ | Battle.ShieldGained _ | Battle.EnergyRestored _
+    | Battle.ImmuneTriggered _ | Battle.BattleEnded _ -> ()
+  in
+
+  let finish_battle () =
+    match !battle_ref with
+    | None -> ()
+    | Some battle ->
+      let gs = !game_state_ref in
+      let player_won = battle.Battle.outcome = Battle.PlayerWon in
+      let attacker_is_player = battle.Battle.player_is_attacker in
+      let attacker_id = if attacker_is_player then 0 else battle.enemy.ship_id in
+      let defender_id = if attacker_is_player then battle.enemy.ship_id else 0 in
+      let attacker = if attacker_is_player then battle.player else battle.enemy in
+      let defender = if attacker_is_player then battle.enemy else battle.player in
+      let attacker_won = if attacker_is_player then player_won else not player_won in
+      Game_state.apply_battle_result gs ~attacker_id ~defender_id ~attacker_won
+        ~attacker_hull:(Battle.map_hull_from_battle attacker.hull)
+        ~defender_hull:(Battle.map_hull_from_battle defender.hull)
+        ~attacker_destroyed:(not attacker_won)
+        ~defender_destroyed:attacker_won;
+      let from_ai = !battle_from_ai_turn in
+      if from_ai then gs.pending_battle <- None;
+      battle_ref := None;
+      hud_root_element##.classList##remove (Js.string "hidden");
+      let p = player_ship gs in
+      if (not from_ai) && p.alive then Game_state.select_hex gs (Some p.coord);
+      if from_ai && p.alive && gs.winner_id = -1 then begin
+        let finished = Game_state.advance_ai_queue ~interactive:true gs in
+        drain_pending_battles ();
+        drain_pending_callouts ();
+        if finished then begin
+          after_ai_phase_finished !end_turn_had_coronation;
+          render_hud ();
+          render_frame ();
+          check_game_over_sound ()
+        end
+        else begin
+          render_hud ();
+          render_frame ();
+          start_pending_ai_battle ()
+        end
+      end
+      else begin
+        render_hud ();
+        render_frame ();
+        check_game_over_sound ()
       end
   in
 
@@ -1190,56 +1388,87 @@ let start_application () =
 
   (* Tap / Click on hex map *)
   let handle_map_tap client_x client_y =
-    if !in_start_menu || is_any_modal_open () then ()
-    else begin
-      let game_state = !game_state_ref in
-      let player = player_ship game_state in
+    match !battle_ref with
+    | Some battle ->
       let screen_x, screen_y = canvas_local_point client_x client_y in
-      (match pick_hex game_state camera animations screen_x screen_y !viewport_width !viewport_height with
-       | Some tapped_coord ->
-         if CoordSet.mem tapped_coord game_state.reachable_hexes then begin
-           let origin_coord = player.coord in
-           let had_enemy =
-             match ship_at_coord game_state tapped_coord with
-             | Some other when other.id <> 0 -> true
-             | _ -> false
-           in
-           let had_anomaly =
-             match get_sector game_state tapped_coord with
-             | Some sector -> sector.has_anomaly
-             | None -> false
-           in
-           let did_act = move_or_attack_ship game_state player tapped_coord in
-           if did_act then begin
-             drain_pending_battles ();
-             drain_pending_siphons ();
-             drain_pending_callouts ();
-             if not had_enemy && player.coord = tapped_coord then begin
-               Audio.sfx_move ();
-               if had_anomaly then Audio.sfx_anomaly ()
-             end;
-             if not had_enemy then
-               animations.active_flights <-
-                 { origin_coord
-                 ; target_coord = tapped_coord
-                 ; start_time = !latest_time_seconds
-                 ; duration = 0.46
-                 ; ship_id = player.id
-                 ; ship_rgb = player.color_rgb
-                 ; unlocked_skills = player.unlocked_skills
-                 ; facing_left = player.facing_left
-                 ; facing_angle = player.facing_angle
-                 ; facing_heading = player.facing_heading
-                 }
-                 :: animations.active_flights
+      let count = List.length battle.Battle.player_abilities in
+      (match
+         Battle_renderer.hit_test_attack_button ~viewport_width:!viewport_width
+           ~viewport_height:!viewport_height ~count screen_x screen_y
+       with
+       | Some `Light -> ignore (Battle.press_light battle)
+       | Some `Charge -> ()
+       | None ->
+         (match
+            Battle_renderer.hit_test_slot ~viewport_width:!viewport_width
+              ~viewport_height:!viewport_height ~count screen_x screen_y
+          with
+          | Some index -> ignore (Battle.use_slot battle index)
+          | None -> ()))
+    | None ->
+      if !in_start_menu || is_any_modal_open () then ()
+      else begin
+        let game_state = !game_state_ref in
+        let player = player_ship game_state in
+        let screen_x, screen_y = canvas_local_point client_x client_y in
+        let began_battle = ref false in
+        (match pick_hex game_state camera animations screen_x screen_y !viewport_width !viewport_height with
+         | Some tapped_coord ->
+           if CoordSet.mem tapped_coord game_state.reachable_hexes then begin
+             let target_ship = ship_at_coord game_state tapped_coord in
+             match target_ship with
+             | Some target when target.id <> 0 && (target.id = -1 || target.id > 0) ->
+               if player.actions_left > 0 then begin
+                 player.actions_left <- player.actions_left - 1;
+                 start_battle ~player_ship:player ~enemy_ship:target
+                   ~player_is_attacker:true ~from_ai_turn:false;
+                 began_battle := true
+               end
+             | _ ->
+               let origin_coord = player.coord in
+               let had_enemy =
+                 match target_ship with
+                 | Some other when other.id <> 0 -> true
+                 | _ -> false
+               in
+               let had_anomaly =
+                 match get_sector game_state tapped_coord with
+                 | Some sector -> sector.has_anomaly
+                 | None -> false
+               in
+               let did_act = move_or_attack_ship game_state player tapped_coord in
+               if did_act then begin
+                 drain_pending_battles ();
+                 drain_pending_siphons ();
+                 drain_pending_callouts ();
+                 if not had_enemy && player.coord = tapped_coord then begin
+                   Audio.sfx_move ();
+                   if had_anomaly then Audio.sfx_anomaly ()
+                 end;
+                 if not had_enemy then
+                   animations.active_flights <-
+                     { origin_coord
+                     ; target_coord = tapped_coord
+                     ; start_time = !latest_time_seconds
+                     ; duration = 0.46
+                     ; ship_id = player.id
+                     ; ship_rgb = player.color_rgb
+                     ; unlocked_skills = player.unlocked_skills
+                     ; facing_left = player.facing_left
+                     ; facing_angle = player.facing_angle
+                     ; facing_heading = player.facing_heading
+                     }
+                     :: animations.active_flights
+               end
            end
-         end
-         else select_hex game_state (Some tapped_coord)
-       | None -> select_hex game_state None);
-      render_hud ();
-      render_frame ();
-      check_game_over_sound ()
-    end
+           else select_hex game_state (Some tapped_coord)
+         | None -> select_hex game_state None);
+        if not !began_battle then begin
+          render_hud ();
+          render_frame ();
+          check_game_over_sound ()
+        end
+      end
   in
 
   (* Mouse controls *)
@@ -1255,12 +1484,39 @@ let start_application () =
        (Dom_html.handler (fun event ->
             let pointer_x = Js.float_of_number event##.clientX in
             let pointer_y = Js.float_of_number event##.clientY in
-            is_mouse_down := true;
-            did_mouse_drag := false;
-            mouse_start_x := pointer_x;
-            mouse_start_y := pointer_y;
-            mouse_last_x := pointer_x;
-            mouse_last_y := pointer_y;
+            (match !battle_ref with
+             | Some battle ->
+               let lx, ly = canvas_local_point pointer_x pointer_y in
+               let count = List.length battle.Battle.player_abilities in
+               let on_charge =
+                 match
+                   Battle_renderer.hit_test_attack_button
+                     ~viewport_width:!viewport_width ~viewport_height:!viewport_height
+                     ~count lx ly
+                 with
+                 | Some `Charge -> true
+                 | _ -> false
+               in
+               if on_charge then begin
+                 ignore (Battle.start_charge battle);
+                 charge_mouse_holding := true;
+                 is_mouse_down := false
+               end
+               else begin
+                 is_mouse_down := true;
+                 did_mouse_drag := false;
+                 mouse_start_x := pointer_x;
+                 mouse_start_y := pointer_y;
+                 mouse_last_x := pointer_x;
+                 mouse_last_y := pointer_y
+               end
+             | None ->
+               is_mouse_down := true;
+               did_mouse_drag := false;
+               mouse_start_x := pointer_x;
+               mouse_start_y := pointer_y;
+               mouse_last_x := pointer_x;
+               mouse_last_y := pointer_y);
             Js._true))
        Js._false);
 
@@ -1269,41 +1525,57 @@ let start_application () =
        (Dom_html.handler (fun event ->
             let pointer_x = Js.float_of_number event##.clientX in
             let pointer_y = Js.float_of_number event##.clientY in
-            if !is_mouse_down then begin
-              let delta_x = pointer_x -. !mouse_last_x in
-              let delta_y = pointer_y -. !mouse_last_y in
-              if hypot (pointer_x -. !mouse_start_x) (pointer_y -. !mouse_start_y) > 6.0
-              then did_mouse_drag := true;
-              if !did_mouse_drag then begin
-                camera.x <- camera.x -. (delta_x /. camera.zoom);
-                camera.y <- camera.y -. (delta_y /. camera.zoom);
-                camera.target_x <- camera.x;
-                camera.target_y <- camera.y
-              end;
-              mouse_last_x := pointer_x;
-              mouse_last_y := pointer_y
-            end
-            else if !in_start_menu || is_any_modal_open () then
-              hovered_hex := None
-            else begin
-              let local_x, local_y = canvas_local_point pointer_x pointer_y in
-              hovered_hex :=
-                pick_hex !game_state_ref camera animations local_x local_y
-                  !viewport_width !viewport_height
-            end;
+            (if !battle_ref <> None then hovered_hex := None
+             else if !is_mouse_down then begin
+               let delta_x = pointer_x -. !mouse_last_x in
+               let delta_y = pointer_y -. !mouse_last_y in
+               if hypot (pointer_x -. !mouse_start_x) (pointer_y -. !mouse_start_y) > 6.0
+               then did_mouse_drag := true;
+               if !did_mouse_drag then begin
+                 camera.x <- camera.x -. (delta_x /. camera.zoom);
+                 camera.y <- camera.y -. (delta_y /. camera.zoom);
+                 camera.target_x <- camera.x;
+                 camera.target_y <- camera.y
+               end;
+               mouse_last_x := pointer_x;
+               mouse_last_y := pointer_y
+             end
+             else if !in_start_menu || is_any_modal_open () then
+               hovered_hex := None
+             else begin
+               let local_x, local_y = canvas_local_point pointer_x pointer_y in
+               hovered_hex :=
+                 pick_hex !game_state_ref camera animations local_x local_y
+                   !viewport_width !viewport_height
+             end);
             Js._true))
        Js._false);
 
   ignore
     (Dom_html.addEventListener window Dom_html.Event.mouseup
        (Dom_html.handler (fun event ->
-            if !is_mouse_down then begin
-              is_mouse_down := false;
-              if not !did_mouse_drag then
-                handle_map_tap
-                  (Js.float_of_number event##.clientX)
-                  (Js.float_of_number event##.clientY)
-            end;
+            (match !battle_ref with
+             | Some battle ->
+               if !charge_mouse_holding then begin
+                 ignore (Battle.release_charge battle);
+                 charge_mouse_holding := false;
+                 is_mouse_down := false
+               end
+               else if !is_mouse_down then begin
+                 is_mouse_down := false;
+                 if not !did_mouse_drag then
+                   handle_map_tap
+                     (Js.float_of_number event##.clientX)
+                     (Js.float_of_number event##.clientY)
+               end
+             | None ->
+               if !is_mouse_down then begin
+                 is_mouse_down := false;
+                 if not !did_mouse_drag then
+                   handle_map_tap
+                     (Js.float_of_number event##.clientX)
+                     (Js.float_of_number event##.clientY)
+               end);
             Js._true))
        Js._false);
 
@@ -1312,24 +1584,26 @@ let start_application () =
        (Dom_html.handler (fun event ->
             Dom.preventDefault event;
             let wheel_delta_y = Js.float_of_number event##.deltaY in
-            let zoom_factor = if wheel_delta_y < 0.0 then 1.12 else 0.89 in
-            let cursor_x, cursor_y =
-              canvas_local_point
-                (Js.float_of_number event##.clientX)
-                (Js.float_of_number event##.clientY)
-            in
-            let world_before_x, world_before_y =
-              screen_to_world camera cursor_x cursor_y !viewport_width !viewport_height
-            in
-            camera.zoom <- clamp_float (camera.zoom *. zoom_factor) 0.10 1.40;
-            let world_after_x, world_after_y =
-              screen_to_world camera cursor_x cursor_y !viewport_width !viewport_height
-            in
-            camera.x <- camera.x +. (world_before_x -. world_after_x);
-            camera.y <- camera.y +. (world_before_y -. world_after_y);
-            camera.target_x <- camera.x;
-            camera.target_y <- camera.y;
-            camera.target_zoom <- camera.zoom;
+            (if !battle_ref = None then begin
+               let zoom_factor = if wheel_delta_y < 0.0 then 1.12 else 0.89 in
+               let cursor_x, cursor_y =
+                 canvas_local_point
+                   (Js.float_of_number event##.clientX)
+                   (Js.float_of_number event##.clientY)
+               in
+               let world_before_x, world_before_y =
+                 screen_to_world camera cursor_x cursor_y !viewport_width !viewport_height
+               in
+               camera.zoom <- clamp_float (camera.zoom *. zoom_factor) 0.10 1.40;
+               let world_after_x, world_after_y =
+                 screen_to_world camera cursor_x cursor_y !viewport_width !viewport_height
+               in
+               camera.x <- camera.x +. (world_before_x -. world_after_x);
+               camera.y <- camera.y +. (world_before_y -. world_after_y);
+               camera.target_x <- camera.x;
+               camera.target_y <- camera.y;
+               camera.target_zoom <- camera.zoom
+             end);
             Js._false))
        Js._false);
 
@@ -1363,7 +1637,21 @@ let start_application () =
               touch_start_x := finger_x;
               touch_start_y := finger_y;
               touch_last_x := finger_x;
-              touch_last_y := finger_y
+              touch_last_y := finger_y;
+              (match !battle_ref with
+               | Some battle ->
+                 let lx, ly = canvas_local_point finger_x finger_y in
+                 let count = List.length battle.Battle.player_abilities in
+                 (match
+                    Battle_renderer.hit_test_attack_button
+                      ~viewport_width:!viewport_width ~viewport_height:!viewport_height
+                      ~count lx ly
+                  with
+                  | Some `Charge ->
+                    ignore (Battle.start_charge battle);
+                    charge_touch_holding := true
+                  | _ -> ())
+               | None -> ())
             end
             else if finger_count >= 2 then begin
               let first_x, first_y = touch_point event 0 in
@@ -1383,6 +1671,7 @@ let start_application () =
        (Dom_html.handler (fun event ->
             Dom.preventDefault event;
             let finger_count = event##.touches##.length in
+            if !battle_ref = None then (
             if finger_count = 1 && !touch_gesture_mode = `One then begin
               let finger_x, finger_y = touch_point event 0 in
               if hypot (finger_x -. !touch_start_x) (finger_y -. !touch_start_y) > 10.0
@@ -1430,7 +1719,7 @@ let start_application () =
                 previous_pinch_mid_x := midpoint_x;
                 previous_pinch_mid_y := midpoint_y
               end
-            end;
+            end);
             Js._false))
        Js._false);
 
@@ -1439,7 +1728,14 @@ let start_application () =
        (Dom_html.handler (fun event ->
             Dom.preventDefault event;
             let remaining_fingers = event##.touches##.length in
-            if remaining_fingers = 0 then begin
+            if !charge_touch_holding then begin
+              (match !battle_ref with
+               | Some battle -> ignore (Battle.release_charge battle)
+               | None -> ());
+              charge_touch_holding := false;
+              touch_gesture_mode := `None
+            end
+            else if remaining_fingers = 0 then begin
               if !touch_gesture_mode = `One && not !did_touch_drag then
                 handle_map_tap !touch_start_x !touch_start_y;
               touch_gesture_mode := `None
@@ -1461,25 +1757,58 @@ let start_application () =
             let key_code =
               Js.Optdef.case event##.code (fun () -> "") Js.to_string
             in
-            (match key_code with
-             | "Space" | "Enter" ->
-               if not (is_any_modal_open ()) then begin
-                 Dom.preventDefault event;
-                 handle_hud_action "end-turn"
-               end
-             | "Escape" ->
-               show_skills_modal := false;
-               show_guide := false;
-               show_hotkeys := false;
-               show_tactical_log := false;
-               show_options_menu := false;
-               handle_hud_action "close-inspector"
-             | "KeyH" ->
-               handle_hud_action "toggle-hotkeys"
-             | "KeyW" | "ArrowUp" -> camera.target_y <- camera.target_y -. (95.0 /. camera.zoom)
-             | "KeyS" | "ArrowDown" -> camera.target_y <- camera.target_y +. (95.0 /. camera.zoom)
-             | "KeyA" | "ArrowLeft" -> camera.target_x <- camera.target_x -. (95.0 /. camera.zoom)
-             | "KeyD" | "ArrowRight" -> camera.target_x <- camera.target_x +. (95.0 /. camera.zoom)
+            (match !battle_ref with
+             | Some battle ->
+               (match key_code with
+                | "KeyF" ->
+                  ignore (Battle.press_light battle);
+                  Dom.preventDefault event
+                | "KeyG" ->
+                  ignore (Battle.start_charge battle);
+                  Dom.preventDefault event
+                | "Digit1" | "Numpad1" -> ignore (Battle.use_slot battle 0); Dom.preventDefault event
+                | "Digit2" | "Numpad2" -> ignore (Battle.use_slot battle 1); Dom.preventDefault event
+                | "Digit3" | "Numpad3" -> ignore (Battle.use_slot battle 2); Dom.preventDefault event
+                | "Digit4" | "Numpad4" -> ignore (Battle.use_slot battle 3); Dom.preventDefault event
+                | "Digit5" | "Numpad5" -> ignore (Battle.use_slot battle 4); Dom.preventDefault event
+                | "Digit6" | "Numpad6" -> ignore (Battle.use_slot battle 5); Dom.preventDefault event
+                | "Digit7" | "Numpad7" -> ignore (Battle.use_slot battle 6); Dom.preventDefault event
+                | "Digit8" | "Numpad8" -> ignore (Battle.use_slot battle 7); Dom.preventDefault event
+                | _ -> ())
+             | None ->
+               (match key_code with
+                | "Space" | "Enter" ->
+                  if not (is_any_modal_open ()) then begin
+                    Dom.preventDefault event;
+                    handle_hud_action "end-turn"
+                  end
+                | "Escape" ->
+                  show_skills_modal := false;
+                  show_guide := false;
+                  show_hotkeys := false;
+                  show_tactical_log := false;
+                  show_options_menu := false;
+                  handle_hud_action "close-inspector"
+                | "KeyH" ->
+                  handle_hud_action "toggle-hotkeys"
+                | "KeyW" | "ArrowUp" -> camera.target_y <- camera.target_y -. (95.0 /. camera.zoom)
+                | "KeyS" | "ArrowDown" -> camera.target_y <- camera.target_y +. (95.0 /. camera.zoom)
+                | "KeyA" | "ArrowLeft" -> camera.target_x <- camera.target_x -. (95.0 /. camera.zoom)
+                | "KeyD" | "ArrowRight" -> camera.target_x <- camera.target_x +. (95.0 /. camera.zoom)
+                | _ -> ()));
+            Js._true))
+       Js._false);
+
+  ignore
+    (Dom_html.addEventListener window Dom_html.Event.keyup
+       (Dom_html.handler (fun event ->
+            let key_code =
+              Js.Optdef.case event##.code (fun () -> "") Js.to_string
+            in
+            (match !battle_ref with
+             | Some battle when key_code = "KeyG" ->
+               ignore (Battle.release_charge battle);
+               Dom.preventDefault event
              | _ -> ());
             Js._true))
        Js._false);
@@ -1510,7 +1839,29 @@ let start_application () =
       camera.target_x <- mx;
       camera.target_y <- my
     end;
-    render_frame ();
+    (match !battle_ref with
+     | Some battle ->
+       let now = !latest_time_seconds in
+       let dt =
+         if !battle_last_time <= 0.0 then 0.016
+         else clamp_float (now -. !battle_last_time) 0.001 0.05
+       in
+       battle_last_time := now;
+       Battle.update battle dt;
+       let events = Battle.take_events battle in
+       List.iter handle_battle_sfx events;
+       Battle_renderer.process_events !battle_fx battle events;
+       Battle_renderer.prune_fx !battle_fx battle.elapsed;
+       render_frame ();
+       if
+         battle.Battle.outcome <> Battle.Ongoing
+         && battle.Battle.elapsed -. battle.Battle.outcome_time > 1.8
+         && not !battle_outcome_handled
+       then begin
+         battle_outcome_handled := true;
+         finish_battle ()
+       end
+     | None -> render_frame ());
     Audio.update ();
     ignore (window##requestAnimationFrame (Js.wrap_callback animation_loop))
   in

@@ -630,3 +630,114 @@ let sfx_start () =
         ~end_freq:2400.0 ~q:1.0 ~peak:0.10 ~attack:0.06;
       sfx_sweep ~kind:"sawtooth" st ~time:t ~start_freq:100.0 ~end_freq:420.0
         ~duration:0.42 ~attack:0.05 ~peak:0.10)
+
+(* ---------- Battle-specific SFX ---------- *)
+
+let sfx_auto ~enemy () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      let hi = if enemy then 620.0 else 900.0 in
+      let lo = if enemy then 230.0 else 360.0 in
+      sfx_sweep ~kind:"square" st ~time:t ~start_freq:hi ~end_freq:lo
+        ~duration:0.08 ~attack:0.003 ~peak:(if enemy then 0.045 else 0.065))
+
+let sfx_hit ~crit () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_noise st ~time:t ~duration:0.12 ~kind:"bandpass"
+        ~start_freq:(if crit then 1500.0 else 900.0)
+        ~end_freq:(if crit then 500.0 else 320.0) ~q:0.9
+        ~peak:(if crit then 0.16 else 0.095) ~attack:0.002;
+      sfx_sweep ~kind:"sine" st ~time:t
+        ~start_freq:(if crit then 220.0 else 150.0) ~end_freq:60.0
+        ~duration:0.12 ~attack:0.002 ~peak:(if crit then 0.18 else 0.09))
+
+let sfx_shield () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_sweep ~kind:"sine" st ~time:t ~start_freq:520.0 ~end_freq:780.0
+        ~duration:0.25 ~attack:0.015 ~peak:0.12;
+      sfx_sweep ~kind:"triangle" st ~time:t ~start_freq:1040.0 ~end_freq:1560.0
+        ~duration:0.22 ~attack:0.02 ~peak:0.045;
+      sfx_noise st ~time:t ~duration:0.16 ~kind:"highpass" ~start_freq:3200.0
+        ~end_freq:4600.0 ~q:1.0 ~peak:0.045 ~attack:0.02)
+
+let sfx_evade () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_noise st ~time:t ~duration:0.22 ~kind:"bandpass" ~start_freq:1100.0
+        ~end_freq:4200.0 ~q:1.4 ~peak:0.11 ~attack:0.02;
+      sfx_sweep ~kind:"sine" st ~time:t ~start_freq:620.0 ~end_freq:1700.0
+        ~duration:0.18 ~attack:0.015 ~peak:0.045)
+
+let sfx_interrupt () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_sweep ~kind:"square" st ~time:t ~start_freq:1450.0 ~end_freq:130.0
+        ~duration:0.18 ~attack:0.002 ~peak:0.16;
+      sfx_noise st ~time:t ~duration:0.12 ~kind:"highpass" ~start_freq:2600.0
+        ~end_freq:700.0 ~q:0.9 ~peak:0.10 ~attack:0.002)
+
+let sfx_cast_warn () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_sweep ~kind:"sine" st ~time:t ~start_freq:210.0 ~end_freq:265.0
+        ~duration:0.24 ~attack:0.01 ~peak:0.075;
+      sfx_sweep ~kind:"triangle" st ~time:t ~start_freq:420.0 ~end_freq:530.0
+        ~duration:0.22 ~attack:0.01 ~peak:0.03)
+
+let sfx_charge_shot () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_sweep ~kind:"sawtooth" st ~time:t ~start_freq:1500.0 ~end_freq:160.0
+        ~duration:0.34 ~attack:0.004 ~peak:0.30;
+      sfx_sweep ~kind:"sine" st ~time:t ~start_freq:180.0 ~end_freq:48.0
+        ~duration:0.34 ~attack:0.004 ~peak:0.26;
+      sfx_noise st ~time:t ~duration:0.24 ~kind:"bandpass" ~start_freq:1000.0
+        ~end_freq:220.0 ~q:0.8 ~peak:0.18 ~attack:0.004)
+
+let sfx_fizzle () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_sweep ~kind:"square" st ~time:t ~start_freq:320.0 ~end_freq:75.0
+        ~duration:0.22 ~attack:0.004 ~peak:0.10;
+      sfx_noise st ~time:t ~duration:0.12 ~kind:"lowpass" ~start_freq:900.0
+        ~end_freq:300.0 ~q:0.7 ~peak:0.06 ~attack:0.005)
+
+let sfx_perfect_evade () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_noise st ~time:t ~duration:0.22 ~kind:"bandpass" ~start_freq:1400.0
+        ~end_freq:5200.0 ~q:1.6 ~peak:0.12 ~attack:0.015;
+      sfx_blip ~kind:"triangle" ~release:0.3 st ~time:t ~freq:1046.5 ~duration:0.12 ~peak:0.12;
+      sfx_blip ~kind:"triangle" ~release:0.35 st ~time:(t +. 0.07) ~freq:1568.0 ~duration:0.14 ~peak:0.12;
+      sfx_sweep ~kind:"sine" st ~time:t ~start_freq:760.0 ~end_freq:2000.0
+        ~duration:0.2 ~attack:0.02 ~peak:0.06)
+
+let sfx_energy_restore () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      List.iteri
+        (fun i freq ->
+          sfx_blip ~kind:"sine" ~release:0.28 st ~time:(t +. (float_of_int i *. 0.055))
+            ~freq ~duration:0.14 ~peak:0.14)
+        [ 523.25; 659.25; 783.99; 1046.5 ])
+
+let sfx_slipstream () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      sfx_noise st ~time:t ~duration:0.3 ~kind:"bandpass" ~start_freq:520.0
+        ~end_freq:2800.0 ~q:1.2 ~peak:0.10 ~attack:0.03;
+      sfx_sweep ~kind:"sine" st ~time:t ~start_freq:380.0 ~end_freq:1650.0
+        ~duration:0.26 ~attack:0.02 ~peak:0.07)
+
+let sfx_battle_win () =
+  with_sfx (fun st ->
+      let t = sfx_now st in
+      let notes = [ 440.0; 587.33; 739.99; 880.0 ] in
+      List.iteri
+        (fun i freq ->
+          let tt = t +. (float_of_int i *. 0.09) in
+          sfx_blip ~kind:"triangle" ~release:0.35 st ~time:tt ~freq ~duration:0.18 ~peak:0.16;
+          sfx_blip ~kind:"sawtooth" ~release:0.3 st ~time:tt ~freq ~duration:0.18 ~peak:0.06)
+        notes)

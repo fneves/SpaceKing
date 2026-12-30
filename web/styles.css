@@ -1054,6 +1054,67 @@ html, body {
   color: var(--green);
 }
 
+.equip-btn {
+  appearance: none;
+  border: 1px solid rgba(116, 201, 232, 0.42);
+  background: rgba(116, 201, 232, 0.10);
+  color: var(--accent);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.equip-btn.equipped {
+  border-color: rgba(88, 201, 150, 0.60);
+  background: rgba(88, 201, 150, 0.18);
+  color: #b6f0d4;
+}
+
+.equip-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.respec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px 0;
+  flex-wrap: wrap;
+}
+
+.respec-info {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.respec-btn {
+  appearance: none;
+  border: 1px solid rgba(217, 107, 124, 0.45);
+  background: rgba(217, 107, 124, 0.10);
+  color: #ffd0d8;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.respec-btn.armed {
+  border-color: rgba(255, 196, 96, 0.85);
+  background: rgba(255, 174, 86, 0.20);
+  color: #ffe2b0;
+}
+
+.respec-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .skill-bar {
   display: flex;
   align-items: center;
